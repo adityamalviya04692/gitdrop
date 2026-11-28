@@ -3,6 +3,6 @@ window.GITDROP_CONFIG = {
   GITHUB_REPO: "gitdrop",
   GITHUB_BRANCH: "main",
   UPLOAD_ROOT: "uploads",
-  WORKER_URL: "",
+  WORKER_URL: "https://gitdrop.adityamalviya04692.workers.dev",
   MAX_FILE_SIZE_MB: 25
 };
