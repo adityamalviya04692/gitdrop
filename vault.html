@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GitDrop Vault — Browse &amp; Download Uploads</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">🗄</span>
+        <span>GitDrop Vault</span>
+      </div>
+      <nav class="nav-links">
+        <a class="nav-link" href="index.html">Upload</a>
+        <a class="nav-link active" href="vault.html">File Vault</a>
+        <span class="mode-chip" id="vaultModeChip">Loading…</span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero" style="display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+      <div>
+        <h1>Uploaded Files Vault</h1>
+        <p id="repoSubtitle">Browse files automatically organized by format folder and download with one click.</p>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn btn-secondary btn-sm" id="toggleSettingsBtn" type="button">Settings</button>
+        <button class="btn btn-primary btn-sm" id="refreshBtn" type="button">Refresh</button>
+      </div>
+    </section>
+
+    <div id="vaultBanner" class="status-banner"></div>
+
+    <section class="card settings-drawer" id="settingsDrawer">
+      <div class="card-title">Repository Connection</div>
+      <div class="card-subtitle">Saved in your browser to override <code>js/config.js</code> if needed.</div>
+      <div class="field-grid">
+        <div class="field">
+          <label for="cfgOwner">GitHub Owner</label>
+          <input class="input" id="cfgOwner" placeholder="username" />
+        </div>
+        <div class="field">
+          <label for="cfgRepo">GitHub Repo</label>
+          <input class="input" id="cfgRepo" placeholder="repo-name" />
+        </div>
+        <div class="field">
+          <label for="cfgBranch">Branch</label>
+          <input class="input" id="cfgBranch" placeholder="main" />
+        </div>
+        <div class="field">
+          <label for="cfgWorker">Upload API URL (optional)</label>
+          <input class="input" id="cfgWorker" placeholder="Paste deployed API endpoint" />
+        </div>
+      </div>
+      <div style="margin-top:12px; display:flex; gap:8px;">
+        <button class="btn btn-primary btn-sm" id="saveSettingsBtn" type="button">Save &amp; Reload</button>
+        <button class="btn btn-secondary btn-sm" id="resetSettingsBtn" type="button">Reset Defaults</button>
+      </div>
+    </section>
+
+    <div class="vault-grid">
+      <aside class="card">
+        <div class="card-header">
+          <div class="card-title">Format Folders</div>
+          <span class="folder-count" id="totalFilesBadge">0</span>
+        </div>
+        <div id="folderList" class="folder-list"></div>
+      </aside>
+
+      <section class="card">
+        <div class="vault-toolbar">
+          <input class="input" id="searchInput" type="search" placeholder="Search by filename, extension, or folder path…" />
+          <a class="btn btn-secondary btn-sm" id="openGithubFolderLink" href="#" target="_blank" rel="noopener" style="display:none;">Open on GitHub</a>
+        </div>
+
+        <div style="overflow-x:auto;">
+          <table class="vault-table" id="filesTable">
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Folder</th>
+                <th>Size</th>
+                <th style="text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="filesTbody"></tbody>
+          </table>
+        </div>
+
+        <div id="emptyState" class="empty-state" style="display:none;">
+          No uploaded files found in this folder yet.
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <div class="modal-backdrop" id="previewModal" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-head">
+        <div style="min-width:0;">
+          <div class="card-title" id="previewTitle" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Preview</div>
+          <div class="file-sub" id="previewPath"></div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <a class="btn btn-primary btn-sm" id="previewDownloadBtn" href="#" download>Download</a>
+          <button class="btn btn-secondary btn-sm" id="closeModalBtn" type="button">Close</button>
+        </div>
+      </div>
+      <div class="modal-body" id="previewBody"></div>
+    </div>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/classifier.js"></script>
+  <script src="js/vault.js"></script>
+</body>
+</html>

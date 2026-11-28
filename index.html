@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GitDrop — Universal File Uploader</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">⬆</span>
+        <span>GitDrop</span>
+      </div>
+      <nav class="nav-links">
+        <a class="nav-link active" href="index.html">Upload</a>
+        <a class="nav-link" href="vault.html">File Vault</a>
+        <span class="mode-chip" id="modeChip">Detecting mode…</span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container container-narrow">
+    <section class="hero">
+      <h1>Drop any file. Stored &amp; sorted automatically.</h1>
+      <p>
+        Upload any format — YAML, Dockerfile, code, archives, data, docs, or binaries — plus optional
+        codebase screenshots. No sign-in or personal details required.
+      </p>
+    </section>
+
+    <div id="statusBanner" class="status-banner"></div>
+
+    <!-- Main Universal File Dropzone -->
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">1. Any Files (All Formats Supported)</div>
+          <div class="card-subtitle">Each file is automatically routed to its format folder in GitHub</div>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="browseFilesBtn" type="button">Choose Files</button>
+      </div>
+
+      <div id="fileDropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload any files">
+        <div class="dropzone-icon">📂</div>
+        <div class="dropzone-title">Drag &amp; drop any files here, or click to browse</div>
+        <div class="dropzone-hint">Supports extensionless files (Dockerfile, Makefile, .env) and every format</div>
+        <div class="format-pills">
+          <span class="pill">.yaml / .yml</span>
+          <span class="pill">Dockerfile</span>
+          <span class="pill">.zip / .tar.gz</span>
+          <span class="pill">.py / .js / .ts / .go / .java / .sql</span>
+          <span class="pill">.txt / .md / .json</span>
+          <span class="pill">.pdf / .parquet / .csv</span>
+          <span class="pill">* any format</span>
+        </div>
+        <!-- No `accept` attribute so browsers allow literally any file format -->
+        <input type="file" id="fileInput" multiple hidden />
+      </div>
+
+      <div id="fileQueue" class="file-list"></div>
+    </section>
+
+    <!-- Optional Codebase / Preview Screenshots -->
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">2. Codebase Screenshots &amp; Images (Optional)</div>
+          <div class="card-subtitle">Attach screenshots of your codebase, architecture, or UI — paste (Ctrl/Cmd+V) or drop</div>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="browseImagesBtn" type="button">Add Images</button>
+      </div>
+
+      <div id="imageDropzone" class="dropzone dropzone-compact" tabindex="0" role="button" aria-label="Upload codebase screenshots">
+        <div class="dropzone-title">📸 Drop screenshots here or press Ctrl/Cmd + V anywhere</div>
+        <div class="dropzone-hint">Stored neatly in <code>uploads/images/screenshots/</code></div>
+        <input type="file" id="imageInput" accept="image/*" multiple hidden />
+      </div>
+
+      <div id="imageQueue" class="thumb-grid"></div>
+    </section>
+
+    <!-- Optional Note + Upload Trigger -->
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">3. Optional Context Note</div>
+          <div class="card-subtitle">Optional description of what you're uploading (no personal info needed)</div>
+        </div>
+      </div>
+      <textarea id="noteInput" class="textarea" placeholder="e.g., Production Dockerfile + Kubernetes deployment YAML + folder structure screenshot"></textarea>
+
+      <div class="progress-wrap" id="progressWrap">
+        <div class="progress-bar" id="progressBar"></div>
+      </div>
+
+      <div class="actions-bar">
+        <div class="card-subtitle" id="queueSummary">No files selected yet</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-secondary" id="clearAllBtn" type="button" disabled>Clear</button>
+          <button class="btn btn-primary" id="uploadBtn" type="button" disabled>Upload to GitHub Bucket</button>
+        </div>
+      </div>
+
+      <div id="uploadResults" class="result-list"></div>
+    </section>
+  </main>
+
+  <script src="js/config.js"></script>
+  <script src="js/classifier.js"></script>
+  <script src="js/upload.js"></script>
+</body>
+</html>
