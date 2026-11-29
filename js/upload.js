@@ -15,6 +15,8 @@
   const imageDropzone = document.getElementById("imageDropzone");
   const imageInput = document.getElementById("imageInput");
   const browseImagesBtn = document.getElementById("browseImagesBtn");
+  const captureTabBtn = document.getElementById("captureTabBtn");
+  const captureAppBtn = document.getElementById("captureAppBtn");
   const imageQueueEl = document.getElementById("imageQueue");
 
   const noteInput = document.getElementById("noteInput");
@@ -155,6 +157,88 @@
       reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
       reader.readAsDataURL(file);
     });
+  }
+
+  async function captureScreen(mode, triggerBtn) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+      showBanner(
+        "error",
+        "Screen capture requires Chrome/Edge/Firefox on HTTPS (GitHub Pages) or localhost."
+      );
+      return;
+    }
+
+    const originalLabel = triggerBtn.textContent;
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = "Selecting…";
+    hideBanner();
+
+    let stream = null;
+    try {
+      const displaySurface = mode === "tab" ? "browser" : "window";
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          displaySurface,
+          cursor: "always"
+        },
+        audio: false,
+        preferCurrentTab: false
+      });
+
+      const video = document.createElement("video");
+      video.srcObject = stream;
+      video.muted = true;
+      video.playsInline = true;
+
+      await new Promise((resolve, reject) => {
+        video.onloadedmetadata = () => resolve();
+        video.onerror = () => reject(new Error("Could not read capture stream."));
+      });
+
+      await video.play();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+
+      const width = video.videoWidth;
+      const height = video.videoHeight;
+      if (!width || !height) {
+        throw new Error("Captured frame had zero dimensions.");
+      }
+
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(video, 0, 0, width, height);
+
+      const blob = await new Promise((resolve, reject) => {
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG encoding failed."))), "image/png");
+      });
+
+      const track = stream.getVideoTracks()[0];
+      const settings = track && track.getSettings ? track.getSettings() : {};
+      const surfaceTag = settings.displaySurface || (mode === "tab" ? "tab" : "app");
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      const filename = `${surfaceTag}-capture-${stamp}.png`;
+      const capturedFile = new File([blob], filename, { type: "image/png" });
+
+      const previousCount = queuedImages.length;
+      addFiles([capturedFile], true);
+      if (queuedImages.length > previousCount) {
+        showBanner("success", `Captured screenshot (${width}×${height}) and added to upload queue.`);
+      }
+    } catch (err) {
+      if (err && (err.name === "NotAllowedError" || err.name === "AbortError")) {
+        // User cancelled the picker
+      } else {
+        showBanner("error", `Screenshot capture failed: ${err.message || err}`);
+      }
+    } finally {
+      if (stream) {
+        for (const t of stream.getTracks()) t.stop();
+      }
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = originalLabel;
+    }
   }
 
   async function uploadAll() {
@@ -307,6 +391,8 @@
 
   browseFilesBtn.addEventListener("click", () => fileInput.click());
   browseImagesBtn.addEventListener("click", () => imageInput.click());
+  captureTabBtn.addEventListener("click", () => captureScreen("tab", captureTabBtn));
+  captureAppBtn.addEventListener("click", () => captureScreen("app", captureAppBtn));
 
   fileQueueEl.addEventListener("click", (e) => {
     const id = e.target.getAttribute("data-remove-file");
