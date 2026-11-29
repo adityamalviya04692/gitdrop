@@ -26,7 +26,7 @@
       <h1>Drop any file. Stored &amp; sorted automatically.</h1>
       <p>
         Upload any format — YAML, Dockerfile, code, archives, data, docs, or binaries — plus optional
-        codebase screenshots. No sign-in or personal details required.
+        codebase screenshots or pasted text snippets. No sign-in or personal details required.
       </p>
     </section>
 
@@ -85,12 +85,53 @@
       <div id="imageQueue" class="thumb-grid"></div>
     </section>
 
+    <!-- Paste Text -> Auto-Save as .txt File -->
+    <section class="card">
+      <div class="card-header" style="flex-wrap:wrap;">
+        <div>
+          <div class="card-title">3. Paste Text → Auto-Save as Text File</div>
+          <div class="card-subtitle">Copy &amp; paste any notes, logs, configs, or code — saved to the public File Vault. Plain text uses <code>.txt</code> by default</div>
+        </div>
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.84rem; color:var(--text-muted); cursor:pointer;">
+          <input type="checkbox" id="autoSaveTextToggle" checked />
+          Auto-save to public Vault on paste
+        </label>
+      </div>
+
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+        <input
+          type="text"
+          id="textFilenameInput"
+          class="input"
+          style="flex:1; min-width:220px;"
+          placeholder="Optional filename (e.g. notes.txt, deploy.yaml) — defaults to pasted-text-<timestamp>.txt"
+        />
+      </div>
+
+      <textarea
+        id="pasteTextInput"
+        class="textarea"
+        style="min-height:130px; font-family:var(--mono); font-size:0.85rem;"
+        placeholder="Paste or type any text here… With 'Auto-save on paste' checked, pasting immediately creates a .txt file and saves it to your storage."
+      ></textarea>
+
+      <div class="actions-bar">
+        <div class="card-subtitle" id="textCharCount">0 characters</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-secondary btn-sm" id="clearTextBtn" type="button" disabled>Clear</button>
+          <button class="btn btn-primary btn-sm" id="saveTextBtn" type="button" disabled>Save as Text File</button>
+        </div>
+      </div>
+
+      <div id="textSaveResult" class="result-list"></div>
+    </section>
+
     <!-- Optional Note + Upload Trigger -->
     <section class="card">
       <div class="card-header">
         <div>
-          <div class="card-title">3. Optional Context Note</div>
-          <div class="card-subtitle">Optional description of what you're uploading (no personal info needed)</div>
+          <div class="card-title">4. Optional Context Note &amp; Upload Queued Files</div>
+          <div class="card-subtitle">Optional description for queued files/screenshots (no personal info needed)</div>
         </div>
       </div>
       <textarea id="noteInput" class="textarea" placeholder="e.g., Production Dockerfile + Kubernetes deployment YAML + folder structure screenshot"></textarea>
