@@ -15,7 +15,7 @@
 function corsHeaders(env) {
   return {
     "Access-Control-Allow-Origin": env.ALLOWED_ORIGIN || "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type"
   };
 }
@@ -144,6 +144,7 @@ async function handleListFiles(env) {
         name,
         path: item.path,
         folder,
+        sha: item.sha,
         size: item.size || 0,
         downloadUrl: `https://raw.githubusercontent.com/${env.GITHUB_OWNER}/${env.GITHUB_REPO}/${branch}/${encodePath(item.path)}`,
         githubUrl: `https://github.com/${env.GITHUB_OWNER}/${env.GITHUB_REPO}/blob/${branch}/${encodePath(item.path)}`
@@ -161,6 +162,57 @@ async function handleListFiles(env) {
   );
 }
 
+async function handleDeleteFile(request, env) {
+  if (!env.GITHUB_TOKEN || !env.GITHUB_OWNER || !env.GITHUB_REPO) {
+    return jsonResponse({ error: "Worker is missing GitHub configuration." }, 500, env);
+  }
+
+  const body = await request.json().catch(() => null);
+  const uploadRoot = env.UPLOAD_ROOT || "uploads";
+  const branch = env.GITHUB_BRANCH || "main";
+  const targetPath = String(body?.path || "").replace(/^\/+/, "");
+
+  if (!targetPath.startsWith(`${uploadRoot}/`) || targetPath.split("/").some((segment) => !segment || segment === "." || segment === ".." || segment.includes("\\")) || targetPath.endsWith("/.gitkeep")) {
+    return jsonResponse({ error: "Invalid file path." }, 400, env);
+  }
+
+  const ghUrl = `https://api.github.com/repos/${encodeURIComponent(env.GITHUB_OWNER)}/${encodeURIComponent(env.GITHUB_REPO)}/contents/${encodePath(targetPath)}`;
+  const headers = {
+    Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+    Accept: "application/vnd.github+json",
+    "User-Agent": "GitDrop-Worker/1.0",
+    "Content-Type": "application/json"
+  };
+
+  let sha = body?.sha;
+  if (!sha) {
+    const metaRes = await fetch(`${ghUrl}?ref=${encodeURIComponent(branch)}`, { headers });
+    const metaData = await metaRes.json().catch(() => ({}));
+    if (!metaRes.ok || !metaData.sha) {
+      return jsonResponse({ error: metaData.message || "Could not locate file SHA on GitHub." }, metaRes.ok ? 404 : metaRes.status, env);
+    }
+    sha = metaData.sha;
+  }
+
+  const filename = targetPath.split("/").pop();
+  const delRes = await fetch(ghUrl, {
+    method: "DELETE",
+    headers,
+    body: JSON.stringify({
+      message: `Delete ${filename}`,
+      sha,
+      branch
+    })
+  });
+
+  const delData = await delRes.json().catch(() => ({}));
+  if (!delRes.ok) {
+    return jsonResponse({ error: delData.message || `GitHub API error (${delRes.status})` }, delRes.status, env);
+  }
+
+  return jsonResponse({ ok: true, deleted: targetPath }, 200, env);
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -173,6 +225,9 @@ export default {
     }
     if (url.pathname === "/api/files" && request.method === "GET") {
       return handleListFiles(env);
+    }
+    if (url.pathname === "/api/files" && request.method === "DELETE") {
+      return handleDeleteFile(request, env);
     }
     if (url.pathname === "/health") {
       return jsonResponse({ status: "ok" }, 200, env);
