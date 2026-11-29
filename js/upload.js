@@ -19,6 +19,14 @@
   const captureAppBtn = document.getElementById("captureAppBtn");
   const imageQueueEl = document.getElementById("imageQueue");
 
+  const textFilenameInput = document.getElementById("textFilenameInput");
+  const pasteTextInput = document.getElementById("pasteTextInput");
+  const autoSaveTextToggle = document.getElementById("autoSaveTextToggle");
+  const textCharCount = document.getElementById("textCharCount");
+  const clearTextBtn = document.getElementById("clearTextBtn");
+  const saveTextBtn = document.getElementById("saveTextBtn");
+  const textSaveResult = document.getElementById("textSaveResult");
+
   const noteInput = document.getElementById("noteInput");
   const queueSummary = document.getElementById("queueSummary");
   const uploadBtn = document.getElementById("uploadBtn");
@@ -32,6 +40,7 @@
   const maxBytes = (cfg.MAX_FILE_SIZE_MB || 25) * 1024 * 1024;
   let queuedFiles = [];
   let queuedImages = [];
+  let isSavingText = false;
 
   function getApiBase() {
     const savedWorker = localStorage.getItem("gitdrop_worker_url") || "";
@@ -157,6 +166,94 @@
       reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
       reader.readAsDataURL(file);
     });
+  }
+
+  function updateTextControls() {
+    const val = pasteTextInput.value;
+    const bytes = new Blob([val]).size;
+    textCharCount.textContent = val.length
+      ? `${val.length.toLocaleString()} characters (${formatBytes(bytes)})`
+      : "0 characters";
+    const empty = val.trim().length === 0;
+    pasteTextInput.readOnly = isSavingText;
+    textFilenameInput.readOnly = isSavingText;
+    clearTextBtn.disabled = empty || isSavingText;
+    saveTextBtn.disabled = empty || isSavingText;
+  }
+
+  function resolveTextFilename() {
+    const raw = textFilenameInput.value.trim();
+    if (!raw) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      return `pasted-text-${stamp}-${crypto.randomUUID().slice(0, 8)}.txt`;
+    }
+    // Append .txt automatically if the user didn't include a file extension
+    return raw.includes(".") ? raw : `${raw}.txt`;
+  }
+
+  async function savePastedText(autoTriggered = false) {
+    if (isSavingText) return;
+    const content = pasteTextInput.value;
+    if (!content.trim()) return;
+
+    const apiBase = getApiBase();
+    if (apiBase === null) {
+      showBanner(
+        "error",
+        "Upload endpoint not configured yet. Set WORKER_URL in js/config.js (or run `node server.js` locally)."
+      );
+      return;
+    }
+
+    const filename = resolveTextFilename();
+    const textFile = new File([content], filename, { type: "text/plain;charset=utf-8" });
+    if (textFile.size > maxBytes) {
+      showBanner("warn", `Pasted text exceeds the ${cfg.MAX_FILE_SIZE_MB || 25} MB limit.`);
+      return;
+    }
+
+    const info = classifyFile(filename);
+    isSavingText = true;
+    saveTextBtn.textContent = autoTriggered ? "Auto-saving…" : "Saving…";
+    updateTextControls();
+    hideBanner();
+
+    try {
+      const contentBase64 = await fileToBase64(textFile);
+      const resp = await fetch(`${apiBase}/api/upload`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename,
+          folder: info.folder,
+          contentBase64,
+          size: textFile.size,
+          batchId: new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19),
+          note: "Saved from Quick Paste Text",
+          isScreenshot: false
+        })
+      });
+
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+
+      appendResultTo(textSaveResult, true, filename, data.path, data.downloadUrl);
+      showBanner(
+        "success",
+        `${autoTriggered ? "Auto-saved" : "Saved"} text as ${data.path}.`
+      );
+      pasteTextInput.value = "";
+      textFilenameInput.value = "";
+    } catch (err) {
+      appendResultTo(textSaveResult, false, filename, err.message, null);
+      showBanner("error", `Could not save pasted text: ${err.message}`);
+    } finally {
+      isSavingText = false;
+      saveTextBtn.textContent = "Save as Text File";
+      updateTextControls();
+    }
   }
 
   async function captureScreen(mode, triggerBtn) {
@@ -295,10 +392,10 @@
         }
 
         succeeded++;
-        appendResult(true, file.name, data.path, data.downloadUrl);
+        appendResultTo(uploadResults, true, file.name, data.path, data.downloadUrl);
       } catch (err) {
         failed++;
-        appendResult(false, file.name, err.message, null);
+        appendResultTo(uploadResults, false, file.name, err.message, null);
       }
 
       progressBar.style.width = `${Math.round(((i + 1) / allItems.length) * 100)}%`;
@@ -314,7 +411,7 @@
     }
   }
 
-  function appendResult(ok, filename, detail, downloadUrl) {
+  function appendResultTo(container, ok, filename, detail, downloadUrl) {
     const el = document.createElement("div");
     el.className = "result-item";
     if (ok) {
@@ -336,7 +433,7 @@
         </div>
       `;
     }
-    uploadResults.appendChild(el);
+    container.prepend(el);
   }
 
   function clearQueues() {
@@ -394,6 +491,22 @@
   captureTabBtn.addEventListener("click", () => captureScreen("tab", captureTabBtn));
   captureAppBtn.addEventListener("click", () => captureScreen("app", captureAppBtn));
 
+  pasteTextInput.addEventListener("input", updateTextControls);
+  pasteTextInput.addEventListener("paste", () => {
+    setTimeout(() => {
+      updateTextControls();
+      if (autoSaveTextToggle.checked && pasteTextInput.value.trim()) {
+        savePastedText(true);
+      }
+    }, 50);
+  });
+  saveTextBtn.addEventListener("click", () => savePastedText(false));
+  clearTextBtn.addEventListener("click", () => {
+    pasteTextInput.value = "";
+    textFilenameInput.value = "";
+    updateTextControls();
+  });
+
   fileQueueEl.addEventListener("click", (e) => {
     const id = e.target.getAttribute("data-remove-file");
     if (!id) return;
@@ -435,4 +548,5 @@
 
   updateModeChip();
   renderQueues();
+  updateTextControls();
 })();
