@@ -64,16 +64,20 @@
 
     <!-- Optional Codebase / Preview Screenshots -->
     <section class="card">
-      <div class="card-header">
+      <div class="card-header" style="flex-wrap:wrap;">
         <div>
           <div class="card-title">2. Codebase Screenshots &amp; Images (Optional)</div>
-          <div class="card-subtitle">Attach screenshots of your codebase, architecture, or UI — paste (Ctrl/Cmd+V) or drop</div>
+          <div class="card-subtitle">Capture any Chrome tab or external desktop app window, paste (Ctrl/Cmd+V), or drop images</div>
         </div>
-        <button class="btn btn-secondary btn-sm" id="browseImagesBtn" type="button">Add Images</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-secondary btn-sm" id="captureTabBtn" type="button">📸 Capture Chrome Tab</button>
+          <button class="btn btn-secondary btn-sm" id="captureAppBtn" type="button">🖥️ Capture App / Screen</button>
+          <button class="btn btn-secondary btn-sm" id="browseImagesBtn" type="button">Add Images</button>
+        </div>
       </div>
 
       <div id="imageDropzone" class="dropzone dropzone-compact" tabindex="0" role="button" aria-label="Upload codebase screenshots">
-        <div class="dropzone-title">📸 Drop screenshots here or press Ctrl/Cmd + V anywhere</div>
+        <div class="dropzone-title">📸 Drop screenshots here, paste (Ctrl/Cmd + V), or use Capture above</div>
         <div class="dropzone-hint">Stored neatly in <code>uploads/images/screenshots/</code></div>
         <input type="file" id="imageInput" accept="image/*" multiple hidden />
       </div>
