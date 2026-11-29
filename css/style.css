@@ -357,6 +357,18 @@ a:hover {
   background: var(--surface-hover);
 }
 
+.btn-danger {
+  background: var(--red-soft);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--red);
+  color: #fff;
+  border-color: var(--red);
+}
+
 .btn-sm {
   padding: 6px 10px;
   font-size: 0.8rem;

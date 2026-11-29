@@ -33,10 +33,12 @@
   const previewPath = document.getElementById("previewPath");
   const previewBody = document.getElementById("previewBody");
   const previewDownloadBtn = document.getElementById("previewDownloadBtn");
+  const previewDeleteBtn = document.getElementById("previewDeleteBtn");
   const closeModalBtn = document.getElementById("closeModalBtn");
 
   let allFiles = [];
   let activeFolder = "__ALL__";
+  let activePreviewPath = null;
 
   function getSettings() {
     return {
@@ -65,6 +67,17 @@
 
   function hideBanner() {
     vaultBanner.className = "status-banner";
+  }
+
+  function getDeleteEndpoint() {
+    const s = getSettings();
+    if (isLocal && location.protocol.startsWith("http") && !s.worker) {
+      return "/api/files";
+    }
+    if (s.worker) {
+      return `${s.worker}/api/files`;
+    }
+    return null;
   }
 
   async function loadFiles() {
@@ -154,6 +167,7 @@
             name,
             path: item.path,
             folder,
+            sha: item.sha,
             size: item.size || 0,
             downloadUrl: rawUrl,
             githubUrl: `https://github.com/${s.owner}/${s.repo}/blob/${s.branch}/${item.path}`
@@ -236,10 +250,78 @@
         <td style="font-family:var(--mono); color:var(--text-muted);">${formatBytes(f.size)}</td>
         <td style="text-align:right; white-space:nowrap;">
           <button class="btn btn-secondary btn-sm" type="button" data-preview="${escapeAttr(f.path)}">Preview</button>
-          <a class="btn btn-primary btn-sm" href="${escapeAttr(f.downloadUrl)}" download="${escapeAttr(f.name)}" target="_blank" rel="noopener">Download</a>
+          <a class="btn btn-primary btn-sm" href="${escapeAttr(f.downloadUrl)}" download="${escapeAttr(f.name)}">Download</a>
+          <button class="btn btn-danger btn-sm" type="button" data-delete="${escapeAttr(f.path)}">Delete</button>
         </td>
       `;
       filesTbody.appendChild(tr);
+    }
+  }
+
+  async function downloadFile(event) {
+    const link = event.target.closest("a[download]");
+    if (!link || new URL(link.href).origin === location.origin) return;
+
+    event.preventDefault();
+    try {
+      const response = await fetch(link.href);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const objectUrl = URL.createObjectURL(await response.blob());
+      const download = document.createElement("a");
+      download.href = objectUrl;
+      download.download = link.download;
+      download.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (error) {
+      showBanner("error", `Could not download ${link.download}: ${error.message}`);
+    }
+  }
+
+  async function deleteFile(filePath, triggerBtn) {
+    const file = allFiles.find((f) => f.path === filePath);
+    if (!file) return;
+
+    const endpoint = getDeleteEndpoint();
+    if (!endpoint) {
+      showBanner(
+        "warn",
+        "Deleting files from GitHub requires WORKER_URL to be configured in js/config.js (or Settings)."
+      );
+      return;
+    }
+
+    const confirmed = window.confirm(`Delete "${file.name}"?\n\nPath: ${file.path}`);
+    if (!confirmed) return;
+
+    hideBanner();
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = "Deleting…";
+    }
+
+    try {
+      const res = await fetch(endpoint, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: file.path, sha: file.sha })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+
+      allFiles = allFiles.filter((f) => f.path !== file.path);
+      if (activePreviewPath === file.path) {
+        closePreview();
+      }
+      render();
+      showBanner("success", `Deleted ${file.name} (${file.path}).`);
+    } catch (err) {
+      showBanner("error", `Failed to delete ${file.name}: ${err.message}`);
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = "Delete";
+      }
     }
   }
 
@@ -247,6 +329,9 @@
     const file = allFiles.find((f) => f.path === filePath);
     if (!file) return;
 
+    activePreviewPath = file.path;
+    previewDeleteBtn.disabled = false;
+    previewDeleteBtn.textContent = "Delete";
     previewTitle.textContent = file.name;
     previewPath.textContent = file.path;
     previewDownloadBtn.href = file.downloadUrl;
@@ -294,6 +379,13 @@
     }
   }
 
+  function closePreview() {
+    activePreviewPath = null;
+    previewDeleteBtn.disabled = false;
+    previewDeleteBtn.textContent = "Delete";
+    previewModal.classList.remove("open");
+  }
+
   function escapeHtml(str) {
     return String(str || "")
       .replace(/&/g, "&amp;")
@@ -332,16 +424,31 @@
   });
 
   filesTbody.addEventListener("click", (e) => {
-    const p = e.target.getAttribute("data-preview");
-    if (p) openPreview(p);
+    const previewTarget = e.target.getAttribute("data-preview");
+    if (previewTarget) {
+      openPreview(previewTarget);
+      return;
+    }
+    const deleteTarget = e.target.getAttribute("data-delete");
+    if (deleteTarget) {
+      deleteFile(deleteTarget, e.target);
+    }
   });
 
-  closeModalBtn.addEventListener("click", () => previewModal.classList.remove("open"));
+  filesTbody.addEventListener("click", downloadFile);
+  previewDownloadBtn.addEventListener("click", downloadFile);
+  previewDeleteBtn.addEventListener("click", () => {
+    if (activePreviewPath) {
+      deleteFile(activePreviewPath, previewDeleteBtn);
+    }
+  });
+
+  closeModalBtn.addEventListener("click", closePreview);
   previewModal.addEventListener("click", (e) => {
-    if (e.target === previewModal) previewModal.classList.remove("open");
+    if (e.target === previewModal) closePreview();
   });
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") previewModal.classList.remove("open");
+    if (e.key === "Escape") closePreview();
   });
 
   populateSettingsForm();

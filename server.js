@@ -77,6 +77,48 @@ const server = http.createServer((req, res) => {
     return sendJson(res, 200, { files: walkUploads(UPLOADS_DIR) });
   }
 
+  if (url.pathname === "/api/files" && req.method === "DELETE") {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      try {
+        const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+        const targetRel = String(body.path || url.searchParams.get("path") || "").replace(/^\/+/, "");
+        if (!targetRel.startsWith("uploads/") || targetRel.endsWith("/.gitkeep")) {
+          return sendJson(res, 400, { error: "Invalid file path" });
+        }
+        const safeAbs = path.normalize(path.join(ROOT, targetRel));
+        if (!safeAbs.startsWith(UPLOADS_DIR + path.sep)) {
+          return sendJson(res, 403, { error: "Path outside uploads directory" });
+        }
+        if (!fs.existsSync(safeAbs) || fs.statSync(safeAbs).isDirectory()) {
+          return sendJson(res, 404, { error: "File not found" });
+        }
+        const relativeRealPath = path.relative(fs.realpathSync(UPLOADS_DIR), fs.realpathSync(safeAbs));
+        if (relativeRealPath.split(path.sep)[0] === ".." || path.isAbsolute(relativeRealPath)) {
+          return sendJson(res, 403, { error: "Path outside uploads directory" });
+        }
+        fs.unlinkSync(safeAbs);
+
+        // Prune empty parent folders inside uploads/
+        let dir = path.dirname(safeAbs);
+        while (dir.startsWith(UPLOADS_DIR + path.sep)) {
+          if (fs.readdirSync(dir).length === 0) {
+            fs.rmdirSync(dir);
+            dir = path.dirname(dir);
+          } else {
+            break;
+          }
+        }
+
+        return sendJson(res, 200, { ok: true, deleted: targetRel });
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+    });
+    return;
+  }
+
   if (url.pathname === "/api/upload" && req.method === "POST") {
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
