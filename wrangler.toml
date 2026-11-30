@@ -9,3 +9,11 @@ GITHUB_REPO = "gitdrop"
 GITHUB_BRANCH = "main"
 UPLOAD_ROOT = "uploads"
 ALLOWED_ORIGIN = "https://adityamalviya04692.github.io"
+
+[[durable_objects.bindings]]
+name = "LIVE_ROOM"
+class_name = "LiveClipRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveClipRoom"]

@@ -1,22 +1,19 @@
 /**
- * GitDrop Cloudflare Worker
- * -------------------------
- * Receives anonymous file uploads from your GitHub Pages site and commits them
- * directly into your GitHub repository under `uploads/<format-folder>/`.
- *
- * Required Wrangler Secrets / Vars:
- *   - GITHUB_TOKEN  (secret: Fine-grained PAT with Contents: Read & Write on target repo)
- *   - GITHUB_OWNER  (var in wrangler.toml)
- *   - GITHUB_REPO   (var in wrangler.toml)
- *   - GITHUB_BRANCH (var in wrangler.toml, default: "main")
- *   - ALLOWED_ORIGIN (var in wrangler.toml, e.g. "https://username.github.io" or "*")
+ * GitDrop Cloudflare Worker + LiveClipRoom Durable Object
+ * -------------------------------------------------------
+ * 1. Receives anonymous file uploads from GitHub Pages -> commits to GitHub repo
+ * 2. Lists & deletes files in the GitHub repo
+ * 3. Real-time cross-device Live Text Sync via WebSockets (LiveClipRoom Durable Object)
+ *    supporting arbitrarily large text without refreshing the page.
  */
+
+const INLINE_WS_LIMIT = 512 * 1024; // Send inline up to 512 KB; larger payloads trigger instant raw HTTP fetch
 
 function corsHeaders(env) {
   return {
     "Access-Control-Allow-Origin": env.ALLOWED_ORIGIN || "*",
     "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type"
+    "Access-Control-Allow-Headers": "Content-Type, X-Client-Id"
   };
 }
 
@@ -47,6 +44,169 @@ function sanitizeFolder(folder) {
 
 function encodePath(path) {
   return path.split("/").map(encodeURIComponent).join("/");
+}
+
+/**
+ * Durable Object: Real-Time Live Clipboard Room
+ * Holds the latest text (of any size, chunked across storage keys) and
+ * broadcasts instant updates over WebSockets to all connected devices.
+ */
+export class LiveClipRoom {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+    this.sockets = new Set();
+    this.text = "";
+    this.version = 0;
+    this.updatedAt = null;
+    this.senderId = null;
+    this.ready = state.blockConcurrencyWhile(() => this.ensureLoaded());
+  }
+
+  async ensureLoaded() {
+    const meta = await this.state.storage.get("meta");
+    if (meta) {
+      this.version = meta.version || 0;
+      this.updatedAt = meta.updatedAt || null;
+      this.senderId = meta.senderId || null;
+      const chunkCount = meta.chunks || 0;
+      if (chunkCount > 0) {
+        const parts = [];
+        for (let i = 0; i < chunkCount; i++) {
+          const c = await this.state.storage.get(`chunk_${i}`);
+          if (typeof c === "string") parts.push(c);
+        }
+        this.text = parts.join("");
+      }
+    }
+  }
+
+  async persistText(text) {
+    const CHUNK_CHARS = 60000;
+    const prevMeta = (await this.state.storage.get("meta")) || { chunks: 0 };
+    const newChunks = [];
+    for (let i = 0; i < text.length; i += CHUNK_CHARS) {
+      newChunks.push(text.slice(i, i + CHUNK_CHARS));
+    }
+    const writes = {
+      meta: {
+        version: this.version,
+        updatedAt: this.updatedAt,
+        senderId: this.senderId,
+        chunks: newChunks.length
+      }
+    };
+    for (let i = 0; i < newChunks.length; i++) {
+      writes[`chunk_${i}`] = newChunks[i];
+    }
+    await this.state.storage.put(writes);
+
+    if (prevMeta.chunks > newChunks.length) {
+      const toDelete = [];
+      for (let i = newChunks.length; i < prevMeta.chunks; i++) {
+        toDelete.push(`chunk_${i}`);
+      }
+      if (toDelete.length) await this.state.storage.delete(toDelete);
+    }
+  }
+
+  buildEvent() {
+    const size = new TextEncoder().encode(this.text).byteLength;
+    const base = {
+      version: this.version,
+      size,
+      updatedAt: this.updatedAt,
+      senderId: this.senderId,
+      clients: this.sockets.size
+    };
+    if (size <= INLINE_WS_LIMIT) {
+      return { ...base, text: this.text, fetchRaw: false };
+    }
+    return { ...base, fetchRaw: true };
+  }
+
+  broadcast(payload) {
+    const msg = JSON.stringify(payload);
+    for (const ws of this.sockets) {
+      try {
+        ws.send(msg);
+      } catch (_) {
+        this.sockets.delete(ws);
+      }
+    }
+  }
+
+  async fetch(request) {
+    await this.ready;
+    const url = new URL(request.url);
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders(this.env) });
+    }
+
+    if (url.pathname === "/api/live/ws" && request.headers.get("Upgrade") === "websocket") {
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      server.accept();
+      this.sockets.add(server);
+      server.send(JSON.stringify(this.buildEvent()));
+
+      server.addEventListener("close", () => this.sockets.delete(server));
+      server.addEventListener("error", () => this.sockets.delete(server));
+
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    if (url.pathname === "/api/live" && request.method === "GET") {
+      return jsonResponse(this.buildEvent(), 200, this.env);
+    }
+
+    if (url.pathname === "/api/live/raw" && request.method === "GET") {
+      return new Response(this.text, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Live-Version": String(this.version),
+          ...corsHeaders(this.env)
+        }
+      });
+    }
+
+    if (url.pathname === "/api/live" && request.method === "POST") {
+      const bytes = await request.arrayBuffer();
+      if (bytes.byteLength > 4 * 1024 * 1024) {
+        return jsonResponse({ error: "Live Sync supports up to 4 MB per update." }, 413, this.env);
+      }
+      const text = new TextDecoder().decode(bytes);
+      const senderId = request.headers.get("X-Client-Id") || null;
+      return this.state.blockConcurrencyWhile(async () => {
+        this.text = text;
+        this.version += 1;
+        this.updatedAt = new Date().toISOString();
+        this.senderId = senderId;
+
+        const evt = this.buildEvent();
+        await this.persistText(text);
+        this.broadcast(evt);
+
+
+        return jsonResponse(
+          {
+            ok: true,
+            version: this.version,
+            size: evt.size,
+            updatedAt: this.updatedAt,
+            clients: this.sockets.size
+          },
+          200,
+          this.env
+        );
+      });
+    }
+
+    return jsonResponse({ error: "Not found" }, 404, this.env);
+  }
 }
 
 async function handleUpload(request, env) {
@@ -220,6 +380,16 @@ export default {
     }
 
     const url = new URL(request.url);
+
+    if (url.pathname.startsWith("/api/live")) {
+      if (!env.LIVE_ROOM) {
+        return jsonResponse({ error: "LIVE_ROOM Durable Object binding is not configured in wrangler.toml." }, 500, env);
+      }
+      const id = env.LIVE_ROOM.idFromName("global-live-pad");
+      const stub = env.LIVE_ROOM.get(id);
+      return stub.fetch(request);
+    }
+
     if (url.pathname === "/api/upload" && request.method === "POST") {
       return handleUpload(request, env);
     }

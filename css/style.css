@@ -671,6 +671,43 @@ a:hover {
   color: var(--text-muted);
 }
 
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--amber);
+  display: inline-block;
+}
+
+.live-dot.connected {
+  background: var(--green);
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.7);
+}
+
+.live-dot.syncing,
+.live-dot.pushing,
+.live-dot.reconnecting {
+  background: var(--accent);
+}
+
+.live-dot.error,
+.live-dot.unconfigured {
+  background: var(--red);
+}
+
 .settings-drawer {
   margin-top: 12px;
   padding-top: 12px;

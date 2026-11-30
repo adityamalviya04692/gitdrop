@@ -1,17 +1,24 @@
 /**
- * Zero-dependency local test server for GitDrop.
+ * Zero-dependency local server for GitDrop (Upload + Vault + Real-Time Live Text Sync).
  * Run: `node server.js`
- *   - Upload Portal: http://localhost:3000/
- *   - File Vault:    http://localhost:3000/vault.html
+ *   - Upload Portal : http://localhost:3000/
+ *   - Live Text Sync: http://localhost:3000/live.html
+ *   - File Vault    : http://localhost:3000/vault.html
+ *
+ * To access from another device on the same Wi-Fi/LAN, open http://<your-mac-ip>:3000/
  */
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 const { sanitizeFilename } = require("./js/classifier.js");
 
 const PORT = process.env.PORT || 3000;
+const HOST = process.env.HOST || "0.0.0.0";
 const ROOT = __dirname;
 const UPLOADS_DIR = path.join(ROOT, "uploads");
+const LIVE_FILE = path.join(UPLOADS_DIR, "live", "live-clip.txt");
+const INLINE_SSE_LIMIT = 512 * 1024; // Push text inline up to 512 KB; larger payloads trigger instant raw fetch
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -29,6 +36,51 @@ const MIME = {
   ".yaml": "text/plain; charset=utf-8",
   ".yml": "text/plain; charset=utf-8"
 };
+
+const liveState = {
+  version: 0,
+  text: "",
+  updatedAt: null,
+  senderId: null
+};
+
+if (fs.existsSync(LIVE_FILE)) {
+  try {
+    liveState.text = fs.readFileSync(LIVE_FILE, "utf8");
+    liveState.version = 1;
+    liveState.updatedAt = fs.statSync(LIVE_FILE).mtime.toISOString();
+  } catch (_) {
+    // ignore startup read error
+  }
+}
+
+const sseClients = new Set();
+
+function broadcastLive(payload) {
+  const msg = `event: live\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const res of sseClients) {
+    try {
+      res.write(msg);
+    } catch (_) {
+      sseClients.delete(res);
+    }
+  }
+}
+
+function buildLiveEvent() {
+  const bytes = Buffer.byteLength(liveState.text, "utf8");
+  const base = {
+    version: liveState.version,
+    size: bytes,
+    updatedAt: liveState.updatedAt,
+    senderId: liveState.senderId,
+    clients: sseClients.size
+  };
+  if (bytes <= INLINE_SSE_LIMIT) {
+    return { ...base, text: liveState.text, fetchRaw: false };
+  }
+  return { ...base, fetchRaw: true };
+}
 
 function sendJson(res, status, obj) {
   res.writeHead(status, { "Content-Type": "application/json" });
@@ -70,9 +122,96 @@ function sanitizeFolder(folder) {
   return parts.length > 0 ? parts.join("/") : "other/misc";
 }
 
+function getLanIps() {
+  const ips = [];
+  const nets = os.networkInterfaces();
+  for (const list of Object.values(nets)) {
+    for (const iface of list || []) {
+      if (iface.family === "IPv4" && !iface.internal) {
+        ips.push(iface.address);
+      }
+    }
+  }
+  return ips;
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
 
+  // --- Real-Time Live Text Sync Endpoints ---
+  if (url.pathname === "/api/live/stream" && req.method === "GET") {
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive"
+    });
+    res.write(": connected\n\n");
+    sseClients.add(res);
+    res.write(`event: live\ndata: ${JSON.stringify(buildLiveEvent())}\n\n`);
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(": ping\n\n");
+      } catch (_) {
+        clearInterval(keepAlive);
+        sseClients.delete(res);
+      }
+    }, 20000);
+
+    req.on("close", () => {
+      clearInterval(keepAlive);
+      sseClients.delete(res);
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/live" && req.method === "GET") {
+    return sendJson(res, 200, buildLiveEvent());
+  }
+
+  if (url.pathname === "/api/live/raw" && req.method === "GET") {
+    res.writeHead(200, {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Live-Version": String(liveState.version),
+      "X-Live-Updated-At": liveState.updatedAt || ""
+    });
+    return res.end(liveState.text);
+  }
+
+  if (url.pathname === "/api/live" && req.method === "POST") {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      try {
+        const text = Buffer.concat(chunks).toString("utf8");
+        const senderId = req.headers["x-client-id"] ? String(req.headers["x-client-id"]) : null;
+        liveState.text = text;
+        liveState.version += 1;
+        liveState.updatedAt = new Date().toISOString();
+        liveState.senderId = senderId;
+
+        fs.mkdirSync(path.dirname(LIVE_FILE), { recursive: true });
+        fs.writeFile(LIVE_FILE, text, "utf8", () => {});
+
+        const evt = buildLiveEvent();
+        broadcastLive(evt);
+
+        return sendJson(res, 200, {
+          ok: true,
+          version: liveState.version,
+          size: evt.size,
+          updatedAt: liveState.updatedAt,
+          clients: sseClients.size
+        });
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+    });
+    return;
+  }
+
+  // --- Vault & Upload Endpoints ---
   if (url.pathname === "/api/files" && req.method === "GET") {
     return sendJson(res, 200, { files: walkUploads(UPLOADS_DIR) });
   }
@@ -100,7 +239,6 @@ const server = http.createServer((req, res) => {
         }
         fs.unlinkSync(safeAbs);
 
-        // Prune empty parent folders inside uploads/
         let dir = path.dirname(safeAbs);
         while (dir.startsWith(UPLOADS_DIR + path.sep)) {
           if (fs.readdirSync(dir).length === 0) {
@@ -165,8 +303,16 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(safeAbs).pipe(res);
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST, () => {
   console.log(`GitDrop local server running:`);
   console.log(`  Upload Portal : http://localhost:${PORT}/`);
+  console.log(`  Live Sync Pad : http://localhost:${PORT}/live.html`);
   console.log(`  File Vault    : http://localhost:${PORT}/vault.html`);
+  const ips = getLanIps();
+  if (ips.length) {
+    console.log(`  Other devices on same Wi-Fi:`);
+    for (const ip of ips) {
+      console.log(`    http://${ip}:${PORT}/  (or /live.html)`);
+    }
+  }
 });

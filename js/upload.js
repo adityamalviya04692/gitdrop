@@ -1,11 +1,14 @@
 (function () {
   const cfg = window.GITDROP_CONFIG || {};
   const { classifyFile, formatBytes } = window.GitDropClassifier;
+  const { createLiveSync } = window.GitDropLiveSync;
 
   const isLocal =
     location.hostname === "localhost" ||
     location.hostname === "127.0.0.1" ||
-    location.hostname === "";
+    location.hostname === "" ||
+    /^(\d{1,3}\.){3}\d{1,3}$/.test(location.hostname) ||
+    location.hostname.endsWith(".local");
 
   const fileDropzone = document.getElementById("fileDropzone");
   const fileInput = document.getElementById("fileInput");
@@ -23,9 +26,13 @@
   const pasteTextInput = document.getElementById("pasteTextInput");
   const autoSaveTextToggle = document.getElementById("autoSaveTextToggle");
   const textCharCount = document.getElementById("textCharCount");
+  const copyLiveTextBtn = document.getElementById("copyLiveTextBtn");
+  const downloadLiveTextBtn = document.getElementById("downloadLiveTextBtn");
   const clearTextBtn = document.getElementById("clearTextBtn");
   const saveTextBtn = document.getElementById("saveTextBtn");
   const textSaveResult = document.getElementById("textSaveResult");
+  const liveStatusDot = document.getElementById("liveStatusDot");
+  const liveStatusText = document.getElementById("liveStatusText");
 
   const noteInput = document.getElementById("noteInput");
   const queueSummary = document.getElementById("queueSummary");
@@ -41,6 +48,8 @@
   let queuedFiles = [];
   let queuedImages = [];
   let isSavingText = false;
+  let syncDebounceTimer = null;
+  let liveSync = null;
 
   function getApiBase() {
     const savedWorker = localStorage.getItem("gitdrop_worker_url") || "";
@@ -63,7 +72,7 @@
       modeChip.style.color = "#fde68a";
       showBanner(
         "warn",
-        "Set WORKER_URL in js/config.js (see README.md) to enable anonymous uploads to your GitHub repo, or run `node server.js` to test locally."
+        "Set WORKER_URL in js/config.js (see README.md) to enable live sync & anonymous uploads on GitHub Pages, or run `node server.js` locally."
       );
     }
   }
@@ -75,6 +84,66 @@
 
   function hideBanner() {
     statusBanner.className = "status-banner";
+  }
+
+  function setLiveBadge(state, detail = {}) {
+    liveStatusDot.className = `live-dot ${state}`;
+    if (state === "connected") {
+      const timeStr = detail.updatedAt
+        ? ` · synced ${new Date(detail.updatedAt).toLocaleTimeString()}`
+        : "";
+      const peers = detail.clients ? ` · ${detail.clients} open` : "";
+      liveStatusText.textContent = `Live${peers}${timeStr}`;
+    } else if (state === "syncing") {
+      liveStatusText.textContent = detail.size
+        ? `Receiving ${formatBytes(detail.size)}…`
+        : "Syncing…";
+    } else if (state === "pushing") {
+      liveStatusText.textContent = "Pushing live…";
+    } else if (state === "reconnecting") {
+      liveStatusText.textContent = "Reconnecting…";
+    } else if (state === "unconfigured") {
+      liveStatusText.textContent = "Needs WORKER_URL or local server";
+    } else if (state === "error") {
+      liveStatusText.textContent = `Sync error`;
+    } else {
+      liveStatusText.textContent = "Connecting…";
+    }
+  }
+
+  function initLiveSync() {
+    const apiBase = getApiBase();
+    liveSync = createLiveSync({
+      apiBase,
+      onText(incomingText) {
+        pasteTextInput.value = incomingText;
+        updateTextControls();
+      },
+      onStatus(state, detail) {
+        setLiveBadge(state, detail);
+      }
+    });
+    liveSync.start();
+  }
+
+  async function pushLiveTextNow() {
+    if (!liveSync) return;
+    const text = pasteTextInput.value;
+    setLiveBadge("pushing");
+    try {
+      await liveSync.push(text);
+    } catch (err) {
+      setLiveBadge("error");
+      showBanner("error", `Live sync failed: ${err.message}`);
+    }
+  }
+
+  function scheduleLivePush(delayMs = 280) {
+    if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
+    syncDebounceTimer = setTimeout(() => {
+      syncDebounceTimer = null;
+      pushLiveTextNow();
+    }, delayMs);
   }
 
   function addFiles(fileList, isScreenshot) {
@@ -171,12 +240,13 @@
   function updateTextControls() {
     const val = pasteTextInput.value;
     const bytes = new Blob([val]).size;
+    const lines = val.length ? val.split("\n").length : 0;
     textCharCount.textContent = val.length
-      ? `${val.length.toLocaleString()} characters (${formatBytes(bytes)})`
-      : "0 characters";
-    const empty = val.trim().length === 0;
-    pasteTextInput.readOnly = isSavingText;
-    textFilenameInput.readOnly = isSavingText;
+      ? `${val.length.toLocaleString()} chars · ${lines.toLocaleString()} lines (${formatBytes(bytes)})`
+      : "0 characters · 0 lines";
+    const empty = val.length === 0;
+    copyLiveTextBtn.disabled = empty;
+    downloadLiveTextBtn.disabled = empty;
     clearTextBtn.disabled = empty || isSavingText;
     saveTextBtn.disabled = empty || isSavingText;
   }
@@ -185,9 +255,8 @@
     const raw = textFilenameInput.value.trim();
     if (!raw) {
       const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-      return `pasted-text-${stamp}-${crypto.randomUUID().slice(0, 8)}.txt`;
+      return `pasted-text-${stamp}.txt`;
     }
-    // Append .txt automatically if the user didn't include a file extension
     return raw.includes(".") ? raw : `${raw}.txt`;
   }
 
@@ -208,7 +277,7 @@
     const filename = resolveTextFilename();
     const textFile = new File([content], filename, { type: "text/plain;charset=utf-8" });
     if (textFile.size > maxBytes) {
-      showBanner("warn", `Pasted text exceeds the ${cfg.MAX_FILE_SIZE_MB || 25} MB limit.`);
+      showBanner("warn", `Pasted text exceeds the ${cfg.MAX_FILE_SIZE_MB || 25} MB Vault file limit (Live Sync still works!).`);
       return;
     }
 
@@ -216,7 +285,6 @@
     isSavingText = true;
     saveTextBtn.textContent = autoTriggered ? "Auto-saving…" : "Saving…";
     updateTextControls();
-    hideBanner();
 
     try {
       const contentBase64 = await fileToBase64(textFile);
@@ -229,7 +297,7 @@
           contentBase64,
           size: textFile.size,
           batchId: new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19),
-          note: "Saved from Quick Paste Text",
+          note: "Saved from Live Cross-Device Text Sync",
           isScreenshot: false
         })
       });
@@ -240,18 +308,13 @@
       }
 
       appendResultTo(textSaveResult, true, filename, data.path, data.downloadUrl);
-      showBanner(
-        "success",
-        `${autoTriggered ? "Auto-saved" : "Saved"} text as ${data.path}.`
-      );
-      pasteTextInput.value = "";
-      textFilenameInput.value = "";
+      showBanner("success", `${autoTriggered ? "Auto-saved" : "Saved"} snapshot to Vault: ${data.path}`);
     } catch (err) {
       appendResultTo(textSaveResult, false, filename, err.message, null);
-      showBanner("error", `Could not save pasted text: ${err.message}`);
+      showBanner("error", `Could not save text to Vault: ${err.message}`);
     } finally {
       isSavingText = false;
-      saveTextBtn.textContent = "Save as Text File";
+      saveTextBtn.textContent = "Save to Vault";
       updateTextControls();
     }
   }
@@ -491,20 +554,58 @@
   captureTabBtn.addEventListener("click", () => captureScreen("tab", captureTabBtn));
   captureAppBtn.addEventListener("click", () => captureScreen("app", captureAppBtn));
 
-  pasteTextInput.addEventListener("input", updateTextControls);
+  // Live Cross-Device Text Sync events
+  pasteTextInput.addEventListener("input", () => {
+    updateTextControls();
+    scheduleLivePush(280);
+  });
+
   pasteTextInput.addEventListener("paste", () => {
     setTimeout(() => {
       updateTextControls();
+      if (syncDebounceTimer) {
+        clearTimeout(syncDebounceTimer);
+        syncDebounceTimer = null;
+      }
+      // Push instantaneously on paste!
+      pushLiveTextNow();
       if (autoSaveTextToggle.checked && pasteTextInput.value.trim()) {
         savePastedText(true);
       }
-    }, 50);
+    }, 30);
   });
+
+  copyLiveTextBtn.addEventListener("click", async () => {
+    if (!pasteTextInput.value) return;
+    try {
+      await navigator.clipboard.writeText(pasteTextInput.value);
+      const orig = copyLiveTextBtn.textContent;
+      copyLiveTextBtn.textContent = "Copied!";
+      setTimeout(() => (copyLiveTextBtn.textContent = orig), 1200);
+    } catch (_) {
+      pasteTextInput.select();
+      document.execCommand("copy");
+    }
+  });
+
+  downloadLiveTextBtn.addEventListener("click", () => {
+    if (!pasteTextInput.value) return;
+    const blob = new Blob([pasteTextInput.value], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = resolveTextFilename();
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
   saveTextBtn.addEventListener("click", () => savePastedText(false));
+
   clearTextBtn.addEventListener("click", () => {
     pasteTextInput.value = "";
     textFilenameInput.value = "";
     updateTextControls();
+    pushLiveTextNow();
   });
 
   fileQueueEl.addEventListener("click", (e) => {
@@ -549,4 +650,5 @@
   updateModeChip();
   renderQueues();
   updateTextControls();
+  initLiveSync();
 })();
