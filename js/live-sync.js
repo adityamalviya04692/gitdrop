@@ -1,45 +1,71 @@
 /**
  * GitDrop Multi-User Real-Time Live Text Sync Client
  * --------------------------------------------------
- * Assigns each open device a numbered marker (1, 2, 3, ...) and keeps
- * every user's live text in its own slot so simultaneous typing NEVER overwrites.
+ * Assigns each open device/tab a unique numbered marker (1, 2, 3, ...),
+ * syncs custom display names (e.g. "Aditya") live across all devices, and
+ * keeps every user's live text synchronized with zero page refresh.
  */
 (function (root) {
-  function getSessionClientId() {
+  function getTabClientId() {
     let id = sessionStorage.getItem("gitdrop_live_client_id");
     if (!id) {
       id =
-        typeof crypto !== "undefined" && crypto.randomUUID
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
           ? crypto.randomUUID()
-          : `client_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+          : `client_${Date.now()}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
       sessionStorage.setItem("gitdrop_live_client_id", id);
     }
     return id;
   }
 
+  function getSavedName() {
+    return (localStorage.getItem("gitdrop_display_name") || "").trim().slice(0, 32);
+  }
+
   function createLiveSync({ apiBase, onSlotsChange, onUserNum, onStatus }) {
-    const clientId = getSessionClientId();
+    const clientId = getTabClientId();
     const slotsMap = new Map(); // userNum -> { userNum, clientId, text, version, size, updatedAt, typing }
-    const typingTimers = new Map(); // userNum -> timeoutId
+    const typingTimers = new Map();
 
     let myUserNum = null;
-    let connectedCount = 1;
+    let connectedCount = 0;
+    let activeUsers = [];
+    let userNames = {};
     let closed = false;
     let eventSource = null;
     let socket = null;
     let reconnectTimer = null;
     let pollTimer = null;
+    let wsFailures = 0;
+
+    function getDisplayName(num) {
+      return (userNames && userNames[num]) || `User ${num}`;
+    }
+
+    function mergeUserNames(incoming) {
+      if (incoming && typeof incoming === "object") {
+        userNames = { ...incoming };
+      }
+    }
 
     function setStatus(state, detail = {}) {
       if (typeof onStatus === "function") {
-        onStatus(state, { clients: connectedCount, yourUserNum: myUserNum, ...detail });
+        onStatus(state, {
+          clients: connectedCount,
+          activeUsers,
+          userNames,
+          yourUserNum: myUserNum,
+          ...detail
+        });
       }
     }
 
     function emitSlots() {
       if (typeof onSlotsChange === "function") {
-        const list = Array.from(slotsMap.values()).sort((a, b) => a.userNum - b.userNum);
-        onSlotsChange(list, myUserNum);
+        const list = Array.from(slotsMap.values())
+          .sort((a, b) => a.userNum - b.userNum)
+          .map((s) => ({ ...s, name: getDisplayName(s.userNum) }));
+        onSlotsChange(list, myUserNum, activeUsers, userNames);
       }
     }
 
@@ -103,13 +129,13 @@
     }
 
     async function handleInit(payload) {
+      if (payload.userNames) mergeUserNames(payload.userNames);
       if (typeof payload.yourUserNum === "number") {
         myUserNum = payload.yourUserNum;
-        if (typeof onUserNum === "function") onUserNum(myUserNum);
+        if (typeof onUserNum === "function") onUserNum(myUserNum, getDisplayName(myUserNum));
       }
-      if (typeof payload.clients === "number") {
-        connectedCount = payload.clients;
-      }
+      if (Array.isArray(payload.activeUsers)) activeUsers = payload.activeUsers;
+      if (typeof payload.clients === "number") connectedCount = payload.clients;
       if (Array.isArray(payload.slots)) {
         for (const s of payload.slots) {
           await applySlot(s, true);
@@ -120,18 +146,32 @@
     }
 
     function handlePresence(payload) {
-      if (typeof payload.clients === "number") {
-        connectedCount = payload.clients;
-        setStatus("connected");
+      if (payload.userNames) mergeUserNames(payload.userNames);
+      if (Array.isArray(payload.activeUsers)) activeUsers = payload.activeUsers;
+      if (typeof payload.clients === "number") connectedCount = payload.clients;
+      if (myUserNum != null && typeof onUserNum === "function") {
+        onUserNum(myUserNum, getDisplayName(myUserNum));
       }
+      emitSlots();
+      setStatus("connected");
+    }
+
+    function buildQuery() {
+      const saved = getSavedName();
+      const params = new URLSearchParams({ clientId });
+      if (saved) params.set("name", saved);
+      return params.toString();
     }
 
     function connectLocalSSE() {
       if (closed) return;
       setStatus("connecting");
-      eventSource = new EventSource(`${apiBase}/api/live/stream?clientId=${encodeURIComponent(clientId)}`);
+      eventSource = new EventSource(`${apiBase}/api/live/stream?${buildQuery()}`);
 
-      eventSource.onopen = () => setStatus("connected");
+      eventSource.onopen = () => {
+        stopFallbackPolling();
+        setStatus("connected");
+      };
 
       eventSource.addEventListener("init", (e) => {
         try {
@@ -142,6 +182,8 @@
       eventSource.addEventListener("slot", (e) => {
         try {
           const data = JSON.parse(e.data);
+          if (data.userNames) mergeUserNames(data.userNames);
+          if (Array.isArray(data.activeUsers)) activeUsers = data.activeUsers;
           if (typeof data.clients === "number") connectedCount = data.clients;
           applySlot(data.slot, false);
         } catch (_) {}
@@ -153,7 +195,10 @@
         } catch (_) {}
       });
 
-      eventSource.onerror = () => setStatus("reconnecting");
+      eventSource.onerror = () => {
+        setStatus("reconnecting");
+        startFallbackPolling();
+      };
     }
 
     function connectWorkerWS() {
@@ -161,13 +206,14 @@
       setStatus("connecting");
       const wsBase = apiBase.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
       try {
-        socket = new WebSocket(`${wsBase}/api/live/ws?clientId=${encodeURIComponent(clientId)}`);
+        socket = new WebSocket(`${wsBase}/api/live/ws?${buildQuery()}`);
       } catch (_) {
         startFallbackPolling();
         return;
       }
 
       socket.onopen = () => {
+        wsFailures = 0;
         stopFallbackPolling();
         setStatus("connected");
       };
@@ -178,6 +224,8 @@
           if (data.type === "init") {
             handleInit(data);
           } else if (data.type === "slot") {
+            if (data.userNames) mergeUserNames(data.userNames);
+            if (Array.isArray(data.activeUsers)) activeUsers = data.activeUsers;
             if (typeof data.clients === "number") connectedCount = data.clients;
             applySlot(data.slot, false);
           } else if (data.type === "presence") {
@@ -188,8 +236,10 @@
 
       socket.onclose = () => {
         if (closed) return;
+        wsFailures += 1;
         setStatus("reconnecting");
-        reconnectTimer = setTimeout(connectWorkerWS, 2000);
+        if (wsFailures >= 2) startFallbackPolling();
+        reconnectTimer = setTimeout(connectWorkerWS, Math.min(8000, 1500 * wsFailures));
       };
 
       socket.onerror = () => {
@@ -199,26 +249,30 @@
       };
     }
 
+    async function pollOnce() {
+      try {
+        const res = await fetch(`${apiBase}/api/live?${buildQuery()}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.userNames) mergeUserNames(data.userNames);
+        if (typeof data.yourUserNum === "number" && myUserNum !== data.yourUserNum) {
+          myUserNum = data.yourUserNum;
+          if (typeof onUserNum === "function") onUserNum(myUserNum, getDisplayName(myUserNum));
+        }
+        if (Array.isArray(data.activeUsers)) activeUsers = data.activeUsers;
+        if (typeof data.clients === "number") connectedCount = data.clients;
+        if (Array.isArray(data.slots)) {
+          for (const s of data.slots) await applySlot(s, false);
+        }
+        emitSlots();
+        setStatus("connected");
+      } catch (_) {}
+    }
+
     function startFallbackPolling() {
       if (pollTimer || closed) return;
-      pollTimer = setInterval(async () => {
-        try {
-          const res = await fetch(`${apiBase}/api/live?clientId=${encodeURIComponent(clientId)}`, {
-            cache: "no-store"
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (typeof data.yourUserNum === "number" && myUserNum === null) {
-              myUserNum = data.yourUserNum;
-              if (typeof onUserNum === "function") onUserNum(myUserNum);
-            }
-            if (typeof data.clients === "number") connectedCount = data.clients;
-            if (Array.isArray(data.slots)) {
-              for (const s of data.slots) await applySlot(s, false);
-            }
-          }
-        } catch (_) {}
-      }, 1500);
+      pollOnce();
+      pollTimer = setInterval(pollOnce, 1000);
     }
 
     function stopFallbackPolling() {
@@ -226,6 +280,42 @@
         clearInterval(pollTimer);
         pollTimer = null;
       }
+    }
+
+    async function setName(rawName) {
+      const clean = String(rawName || "").replace(/[\r\n\t]/g, " ").trim().slice(0, 32);
+      if (clean) {
+        localStorage.setItem("gitdrop_display_name", clean);
+      } else {
+        localStorage.removeItem("gitdrop_display_name");
+      }
+      if (apiBase === null) {
+        if (myUserNum != null) {
+          if (clean) userNames[myUserNum] = clean;
+          else delete userNames[myUserNum];
+          emitSlots();
+        }
+        return { ok: true, name: clean };
+      }
+      const res = await fetch(`${apiBase}/api/live/name`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Client-Id": clientId
+        },
+        body: JSON.stringify({ name: clean })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (data.userNames) mergeUserNames(data.userNames);
+      if (typeof data.userNum === "number") {
+        myUserNum = data.userNum;
+        if (typeof onUserNum === "function") onUserNum(myUserNum, getDisplayName(myUserNum));
+      }
+      if (Array.isArray(data.activeUsers)) activeUsers = data.activeUsers;
+      if (typeof data.clients === "number") connectedCount = data.clients;
+      emitSlots();
+      return data;
     }
 
     async function push(text) {
@@ -248,10 +338,11 @@
       if (!res.ok) {
         throw new Error(data.error || `HTTP ${res.status}`);
       }
+      if (data.userNames) mergeUserNames(data.userNames);
       if (typeof data.userNum === "number") {
         if (myUserNum !== data.userNum) {
           myUserNum = data.userNum;
-          if (typeof onUserNum === "function") onUserNum(myUserNum);
+          if (typeof onUserNum === "function") onUserNum(myUserNum, getDisplayName(myUserNum));
         }
         slotsMap.set(data.userNum, {
           userNum: data.userNum,
@@ -263,6 +354,7 @@
           typing: false
         });
       }
+      if (Array.isArray(data.activeUsers)) activeUsers = data.activeUsers;
       if (typeof data.clients === "number") connectedCount = data.clients;
       emitSlots();
       setStatus("connected", { updatedAt: data.updatedAt, size: data.size });
@@ -275,7 +367,13 @@
         .sort((a, b) => a.userNum - b.userNum);
       if (nonEmpty.length === 0) return "";
       if (nonEmpty.length === 1) return nonEmpty[0].text;
-      return nonEmpty.map((s) => `[${s.userNum}]\n${s.text}`).join("\n\n");
+      return nonEmpty
+        .map((s) => {
+          const custom = userNames[s.userNum];
+          const header = custom ? `[${s.userNum} · ${custom}]` : `[${s.userNum}]`;
+          return `${header}\n${s.text}`;
+        })
+        .join("\n\n");
     }
 
     function start() {
@@ -302,8 +400,11 @@
     return {
       start,
       push,
+      setName,
       destroy,
       getCombinedText,
+      getDisplayName,
+      getSavedName,
       getUserNum: () => myUserNum,
       clientId
     };

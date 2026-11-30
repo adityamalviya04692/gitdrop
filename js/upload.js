@@ -34,8 +34,10 @@
   const liveStatusDot = document.getElementById("liveStatusDot");
   const liveStatusText = document.getElementById("liveStatusText");
   const livePeersFeed = document.getElementById("livePeersFeed");
+  const activeUsersBar = document.getElementById("activeUsersBar");
   const yourUserMarker = document.getElementById("yourUserMarker");
   const yourUserLabel = document.getElementById("yourUserLabel");
+  const yourNameInput = document.getElementById("yourNameInput");
 
   const noteInput = document.getElementById("noteInput");
   const queueSummary = document.getElementById("queueSummary");
@@ -52,13 +54,20 @@
   let queuedImages = [];
   let isSavingText = false;
   let syncDebounceTimer = null;
+  let nameDebounceTimer = null;
   let liveSync = null;
   let latestSlots = [];
-  let myUserNum = 1;
+  let latestUserNames = {};
+  let myUserNum = null;
   let initializedSelfText = false;
 
   function colorClassForUser(num) {
-    return `user-c${((Math.max(1, num) - 1) % 6) + 1}`;
+    return `user-c${((Math.max(1, num || 1) - 1) % 6) + 1}`;
+  }
+
+  function displayNameFor(num, namesMap) {
+    const map = namesMap || latestUserNames || {};
+    return map[num] || `User ${num}`;
   }
 
   function getApiBase() {
@@ -113,7 +122,9 @@
     } else if (state === "reconnecting") {
       liveStatusText.textContent = "Reconnecting…";
     } else if (state === "unconfigured") {
-      liveStatusText.textContent = "Needs WORKER_URL or local server";
+      liveStatusText.textContent = "Offline (set WORKER_URL)";
+      yourUserMarker.textContent = "!";
+      yourUserLabel.textContent = "Not connected — set WORKER_URL or run node server.js";
     } else if (state === "error") {
       liveStatusText.textContent = "Sync error";
     } else {
@@ -121,17 +132,40 @@
     }
   }
 
-  function updateYourMarker(num) {
+  function updateYourMarker(num, displayName) {
     myUserNum = num;
+    const label = displayName || displayNameFor(num);
     yourUserMarker.textContent = String(num);
     yourUserMarker.className = `user-marker ${colorClassForUser(num)}`;
-    yourUserLabel.textContent = `You (User ${num})`;
+    yourUserLabel.textContent = `${label} (You)`;
+    updateTextControls();
   }
 
-  function renderPeerSlots(slots, currentUserNum) {
-    latestSlots = slots || [];
+  function renderActiveUsers(activeUsers, currentUserNum, userNames) {
+    if (!activeUsersBar) return;
+    if (!activeUsers || activeUsers.length === 0) {
+      activeUsersBar.innerHTML = `<span class="file-sub">Waiting for live connection…</span>`;
+      return;
+    }
+    activeUsersBar.innerHTML = `<span class="file-sub">Online:</span>`;
+    for (const num of activeUsers) {
+      const pill = document.createElement("span");
+      pill.className = "presence-pill";
+      const name = displayNameFor(num, userNames);
+      const text = num === currentUserNum ? `${name} (You)` : name;
+      pill.innerHTML = `<span class="user-marker ${colorClassForUser(num)}" style="min-width:18px;height:18px;font-size:0.7rem;padding:0 5px;">${num}</span><span>${escapeHtml(text)}</span>`;
+      activeUsersBar.appendChild(pill);
+    }
+  }
 
-    // Restore own text once on initial load if server already had a slot for our session
+  function renderPeerSlots(slots, currentUserNum, activeUsers, userNames) {
+    latestSlots = slots || [];
+    if (userNames) latestUserNames = userNames;
+    renderActiveUsers(activeUsers, currentUserNum, latestUserNames);
+    if (currentUserNum != null) {
+      yourUserLabel.textContent = `${displayNameFor(currentUserNum, latestUserNames)} (You)`;
+    }
+
     if (!initializedSelfText && currentUserNum != null) {
       const mine = latestSlots.find((s) => s.userNum === currentUserNum);
       if (mine && mine.text && !pasteTextInput.value) {
@@ -146,23 +180,26 @@
 
     livePeersFeed.innerHTML = "";
     for (const peer of others) {
-      const card = document.createElement("div");
-      card.className = "live-peer-card";
+      const row = document.createElement("div");
+      row.className = "unified-row";
       const timeStr = peer.updatedAt ? new Date(peer.updatedAt).toLocaleTimeString() : "";
-      card.innerHTML = `
-        <div class="live-peer-head">
-          <div class="live-peer-title">
-            <span class="user-marker ${colorClassForUser(peer.userNum)}">${peer.userNum}</span>
-            <span>User ${peer.userNum}</span>
-            ${peer.typing ? `<span class="typing-pill">typing…</span>` : ""}
-            <span class="file-sub">${formatBytes(peer.size || 0)}${timeStr ? ` · ${escapeHtml(timeStr)}` : ""}</span>
+      const peerName = peer.name || displayNameFor(peer.userNum, latestUserNames);
+      row.innerHTML = `
+        <span class="user-marker ${colorClassForUser(peer.userNum)}">${peer.userNum}</span>
+        <div class="unified-row-content">
+          <div class="unified-row-meta">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <strong style="color:var(--text);">${escapeHtml(peerName)}</strong>
+              ${peer.typing ? `<span class="typing-pill">typing…</span>` : ""}
+              <span class="file-sub">${formatBytes(peer.size || 0)}${timeStr ? ` · ${escapeHtml(timeStr)}` : ""}</span>
+            </div>
+            <button class="btn btn-secondary btn-sm" style="padding:2px 8px; font-size:0.74rem;" type="button" data-copy-peer="${peer.userNum}">Copy [${peer.userNum}]</button>
           </div>
-          <button class="btn btn-secondary btn-sm" type="button" data-copy-peer="${peer.userNum}">Copy [${peer.userNum}]</button>
+          <div class="unified-peer-text"></div>
         </div>
-        <div class="live-peer-body"></div>
       `;
-      card.querySelector(".live-peer-body").textContent = peer.text;
-      livePeersFeed.appendChild(card);
+      row.querySelector(".unified-peer-text").textContent = peer.text;
+      livePeersFeed.appendChild(row);
     }
 
     updateTextControls();
@@ -172,16 +209,19 @@
     const apiBase = getApiBase();
     liveSync = createLiveSync({
       apiBase,
-      onUserNum(num) {
-        updateYourMarker(num);
+      onUserNum(num, displayName) {
+        updateYourMarker(num, displayName);
       },
-      onSlotsChange(slots, currentUserNum) {
-        renderPeerSlots(slots, currentUserNum);
+      onSlotsChange(slots, currentUserNum, activeUsers, userNames) {
+        renderPeerSlots(slots, currentUserNum, activeUsers, userNames);
       },
       onStatus(state, detail) {
         setLiveBadge(state, detail);
       }
     });
+    if (yourNameInput) {
+      yourNameInput.value = liveSync.getSavedName();
+    }
     liveSync.start();
   }
 
@@ -308,9 +348,10 @@
     const val = pasteTextInput.value;
     const bytes = new Blob([val]).size;
     const lines = val.length ? val.split("\n").length : 0;
+    const tag = myUserNum ? `[${myUserNum}] ` : "";
     textCharCount.textContent = val.length
-      ? `[${myUserNum}] ${val.length.toLocaleString()} chars · ${lines.toLocaleString()} lines (${formatBytes(bytes)})`
-      : `[${myUserNum}] 0 characters · 0 lines`;
+      ? `${tag}${val.length.toLocaleString()} chars · ${lines.toLocaleString()} lines (${formatBytes(bytes)})`
+      : `${tag}0 characters · 0 lines`;
     const hasAnyText = getExportText().length > 0;
     copyLiveTextBtn.disabled = !hasAnyText;
     downloadLiveTextBtn.disabled = !hasAnyText;
@@ -617,6 +658,30 @@
   browseImagesBtn.addEventListener("click", () => imageInput.click());
   captureTabBtn.addEventListener("click", () => captureScreen("tab", captureTabBtn));
   captureAppBtn.addEventListener("click", () => captureScreen("app", captureAppBtn));
+
+  // Live display name rename -> syncs across all devices
+  if (yourNameInput) {
+    const syncNameNow = () => {
+      if (!liveSync) return;
+      liveSync.setName(yourNameInput.value).catch(() => {});
+    };
+    yourNameInput.addEventListener("input", () => {
+      if (nameDebounceTimer) clearTimeout(nameDebounceTimer);
+      nameDebounceTimer = setTimeout(syncNameNow, 300);
+    });
+    yourNameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (nameDebounceTimer) clearTimeout(nameDebounceTimer);
+        syncNameNow();
+        pasteTextInput.focus();
+      }
+    });
+    yourNameInput.addEventListener("blur", () => {
+      if (nameDebounceTimer) clearTimeout(nameDebounceTimer);
+      syncNameNow();
+    });
+  }
 
   // Multi-user Live Cross-Device Text Sync events
   pasteTextInput.addEventListener("input", () => {

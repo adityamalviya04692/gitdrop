@@ -4,11 +4,12 @@
  * 1. Receives anonymous file uploads from GitHub Pages -> commits to GitHub repo
  * 2. Lists & deletes files in the GitHub repo
  * 3. Multi-user real-time Live Text Sync via WebSockets:
- *    Each connected device gets a numbered marker (1, 2, 3, ...) and its own
- *    live slot so multiple people typing simultaneously never overwrite each other.
+ *    Each connected device gets a numbered marker (1, 2, 3, ...), can set a custom
+ *    display name (e.g. "Aditya") synced live across all devices, and has its own
+ *    live slot so simultaneous typing never overwrites.
  */
 
-const INLINE_WS_LIMIT = 512 * 1024; // Send inline up to 512 KB; larger payloads trigger instant raw HTTP fetch
+const INLINE_WS_LIMIT = 512 * 1024;
 
 function corsHeaders(env) {
   return {
@@ -47,23 +48,43 @@ function encodePath(path) {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
-/**
- * Durable Object: Multi-User Real-Time Live Sync Room
- * Assigns each connected client a numbered marker (1, 2, 3, ...) and maintains
- * separate live text slots so simultaneous typers never overwrite each other.
- */
 export class LiveClipRoom {
   constructor(state, env) {
     this.state = state;
     this.env = env;
     this.sockets = new Map(); // ws -> { clientId, userNum }
     this.clientToUserNum = new Map(); // clientId -> userNum
+    this.clientLastSeen = new Map(); // clientId -> epoch ms
+    this.userNames = new Map(); // userNum -> custom display name
     this.slots = new Map(); // userNum -> { userNum, clientId, text, version, updatedAt }
     this.persistChain = Promise.resolve();
     this.ready = state.blockConcurrencyWhile(() => this.ensureLoaded());
   }
 
+  sanitizeDisplayName(raw) {
+    return String(raw || "").replace(/[\r\n\t]/g, " ").trim().slice(0, 32);
+  }
+
+  getDisplayName(userNum) {
+    return this.userNames.get(userNum) || `User ${userNum}`;
+  }
+
+  getUserNamesObject() {
+    const obj = {};
+    for (const [num, name] of this.userNames.entries()) {
+      if (name) obj[num] = name;
+    }
+    return obj;
+  }
+
   async ensureLoaded() {
+    const savedNames = await this.state.storage.get("user_names");
+    if (savedNames && typeof savedNames === "object") {
+      for (const [k, v] of Object.entries(savedNames)) {
+        const clean = this.sanitizeDisplayName(v);
+        if (clean) this.userNames.set(Number(k), clean);
+      }
+    }
     const index = await this.state.storage.get("slots_index");
     if (Array.isArray(index)) {
       for (const meta of index) {
@@ -84,17 +105,35 @@ export class LiveClipRoom {
     }
   }
 
+  getActiveUserNums() {
+    const now = Date.now();
+    const active = new Set();
+    for (const info of this.sockets.values()) active.add(info.userNum);
+    for (const [cid, ts] of this.clientLastSeen.entries()) {
+      if (now - ts <= 30000 && this.clientToUserNum.has(cid)) {
+        active.add(this.clientToUserNum.get(cid));
+      } else if (now - ts > 120000) {
+        this.clientLastSeen.delete(cid);
+      }
+    }
+    return active;
+  }
+
+  getActiveUsersList() {
+    return Array.from(this.getActiveUserNums()).sort((a, b) => a - b);
+  }
+
   assignUserNum(clientId) {
+    if (clientId) this.clientLastSeen.set(clientId, Date.now());
     if (clientId && this.clientToUserNum.has(clientId)) {
       return this.clientToUserNum.get(clientId);
     }
-    const activeNums = new Set();
-    for (const info of this.sockets.values()) activeNums.add(info.userNum);
+    const taken = this.getActiveUserNums();
     for (const [num, slot] of this.slots.entries()) {
-      if (slot.text && slot.text.length > 0) activeNums.add(num);
+      if (slot.text && slot.text.length > 0) taken.add(num);
     }
     let candidate = 1;
-    while (activeNums.has(candidate)) candidate++;
+    while (taken.has(candidate)) candidate++;
     if (clientId) this.clientToUserNum.set(clientId, candidate);
     return candidate;
   }
@@ -103,6 +142,7 @@ export class LiveClipRoom {
     const size = new TextEncoder().encode(slot.text || "").byteLength;
     const base = {
       userNum: slot.userNum,
+      name: this.getDisplayName(slot.userNum),
       clientId: slot.clientId,
       version: slot.version,
       size,
@@ -126,7 +166,13 @@ export class LiveClipRoom {
       .sort((a, b) => a.userNum - b.userNum);
     if (nonEmpty.length === 0) return "";
     if (nonEmpty.length === 1) return nonEmpty[0].text;
-    return nonEmpty.map((s) => `[${s.userNum}]\n${s.text}`).join("\n\n");
+    return nonEmpty
+      .map((s) => {
+        const custom = this.userNames.get(s.userNum);
+        const header = custom ? `[${s.userNum} · ${custom}]` : `[${s.userNum}]`;
+        return `${header}\n${s.text}`;
+      })
+      .join("\n\n");
   }
 
   async persistSlot(slot) {
@@ -188,26 +234,42 @@ export class LiveClipRoom {
     if (url.pathname === "/api/live/ws" && request.headers.get("Upgrade") === "websocket") {
       const clientId = url.searchParams.get("clientId") || `anon_${Date.now()}_${Math.random().toString(36).slice(2)}`;
       const userNum = this.assignUserNum(clientId);
+      const initName = this.sanitizeDisplayName(url.searchParams.get("name"));
+      if (initName) {
+        this.userNames.set(userNum, initName);
+        this.state.waitUntil(this.state.storage.put("user_names", this.getUserNamesObject()));
+      }
 
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       server.accept();
       this.sockets.set(server, { clientId, userNum });
 
+      const activeUsers = this.getActiveUsersList();
+      const namesObj = this.getUserNamesObject();
       server.send(
         JSON.stringify({
           type: "init",
           yourUserNum: userNum,
-          clients: this.sockets.size,
+          clients: activeUsers.length,
+          activeUsers,
+          userNames: namesObj,
           slots: this.getAllSerializedSlots()
         })
       );
 
-      this.broadcast({ type: "presence", clients: this.sockets.size });
+      this.broadcast({ type: "presence", clients: activeUsers.length, activeUsers, userNames: namesObj });
 
       server.addEventListener("close", () => {
         this.sockets.delete(server);
-        this.broadcast({ type: "presence", clients: this.sockets.size });
+        this.clientLastSeen.delete(clientId);
+        const remaining = this.getActiveUsersList();
+        this.broadcast({
+          type: "presence",
+          clients: remaining.length,
+          activeUsers: remaining,
+          userNames: this.getUserNamesObject()
+        });
       });
       server.addEventListener("error", () => {
         this.sockets.delete(server);
@@ -216,13 +278,49 @@ export class LiveClipRoom {
       return new Response(null, { status: 101, webSocket: client });
     }
 
+    if (url.pathname === "/api/live/name" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const clientId = request.headers.get("X-Client-Id") || `anon_${Date.now()}`;
+      const userNum = this.assignUserNum(clientId);
+      const cleanName = this.sanitizeDisplayName(body.name);
+      if (cleanName) {
+        this.userNames.set(userNum, cleanName);
+      } else {
+        this.userNames.delete(userNum);
+      }
+      const activeUsers = this.getActiveUsersList();
+      const namesObj = this.getUserNamesObject();
+      this.broadcast({ type: "presence", clients: activeUsers.length, activeUsers, userNames: namesObj });
+      this.state.waitUntil(this.state.storage.put("user_names", namesObj));
+      return jsonResponse(
+        {
+          ok: true,
+          userNum,
+          name: this.getDisplayName(userNum),
+          userNames: namesObj,
+          activeUsers,
+          clients: activeUsers.length
+        },
+        200,
+        this.env
+      );
+    }
+
     if (url.pathname === "/api/live" && request.method === "GET") {
       const clientId = url.searchParams.get("clientId") || null;
       const yourUserNum = clientId ? this.assignUserNum(clientId) : null;
+      const initName = this.sanitizeDisplayName(url.searchParams.get("name"));
+      if (yourUserNum && initName) {
+        this.userNames.set(yourUserNum, initName);
+        this.state.waitUntil(this.state.storage.put("user_names", this.getUserNamesObject()));
+      }
+      const activeUsers = this.getActiveUsersList();
       return jsonResponse(
         {
           yourUserNum,
-          clients: this.sockets.size,
+          clients: activeUsers.length,
+          activeUsers,
+          userNames: this.getUserNamesObject(),
           slots: this.getAllSerializedSlots()
         },
         200,
@@ -268,10 +366,14 @@ export class LiveClipRoom {
       this.slots.set(userNum, nextSlot);
 
       const serialized = this.serializeSlot(nextSlot);
+      const activeUsers = this.getActiveUsersList();
+      const namesObj = this.getUserNamesObject();
       this.broadcast({
         type: "slot",
         slot: serialized,
-        clients: this.sockets.size
+        clients: activeUsers.length,
+        activeUsers,
+        userNames: namesObj
       });
       this.persistChain = this.persistChain.then(() => this.persistSlot(nextSlot)).catch(() => {});
       this.state.waitUntil(this.persistChain);
@@ -283,7 +385,9 @@ export class LiveClipRoom {
           version: nextSlot.version,
           size: serialized.size,
           updatedAt: nextSlot.updatedAt,
-          clients: this.sockets.size
+          clients: activeUsers.length,
+          activeUsers,
+          userNames: namesObj
         },
         200,
         this.env

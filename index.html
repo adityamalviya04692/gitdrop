@@ -97,7 +97,7 @@
             </span>
           </div>
           <div class="card-subtitle">
-            Each device gets a numbered marker (<strong>1</strong>, <strong>2</strong>, <strong>3</strong>…) so multiple people can type or paste simultaneously without overwriting each other. Also openable full-screen on <a href="live">Live Sync</a>.
+            Each device gets a numbered marker (<strong>1</strong>, <strong>2</strong>, <strong>3</strong>…) and an editable name synced live to every device. Also openable full-screen on <a href="live">Live Sync</a>.
           </div>
         </div>
         <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-muted); cursor:pointer;">
@@ -106,30 +106,50 @@
         </label>
       </div>
 
-      <!-- Other Users Typing Live -->
-      <div id="livePeersFeed" class="live-peers-feed"></div>
-
-      <!-- Your Own Numbered Live Box -->
-      <div class="you-marker-row">
-        <div class="live-peer-title">
-          <span class="user-marker user-c1" id="yourUserMarker">1</span>
-          <span id="yourUserLabel">You (User 1)</span>
+      <!-- Single Unified Live Collaborative Writing Space -->
+      <div class="unified-live-pad">
+        <div class="unified-presence-bar">
+          <div class="presence-pills" id="activeUsersBar">
+            <span class="file-sub">Connecting to live room…</span>
+          </div>
+          <input
+            type="text"
+            id="textFilenameInput"
+            class="input"
+            style="max-width:260px; padding:5px 9px; font-size:0.8rem;"
+            placeholder="Optional Vault filename (e.g. notes.txt)"
+          />
         </div>
-        <input
-          type="text"
-          id="textFilenameInput"
-          class="input"
-          style="max-width:340px; padding:6px 10px; font-size:0.82rem;"
-          placeholder="Optional Vault filename (e.g. notes.txt)"
-        />
-      </div>
 
-      <textarea
-        id="pasteTextInput"
-        class="textarea"
-        style="min-height:170px; font-family:var(--mono); font-size:0.85rem;"
-        placeholder="Type or paste any amount of text here… Broadcasts live under your numbered marker with zero refresh."
-      ></textarea>
+        <!-- Other users' live text appears right inside this same writing space -->
+        <div id="livePeersFeed"></div>
+
+        <!-- Your own live row inside the exact same writing space -->
+        <div class="unified-row unified-row-self">
+          <span class="user-marker user-c1" id="yourUserMarker">…</span>
+          <div class="unified-row-content">
+            <div class="unified-row-meta" style="flex-wrap:wrap;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <strong id="yourUserLabel" style="color:var(--text);">Connecting…</strong>
+                <input
+                  type="text"
+                  id="yourNameInput"
+                  class="input"
+                  maxlength="32"
+                  style="width:170px; padding:3px 8px; font-size:0.76rem;"
+                  placeholder="Set your name (e.g. Aditya)"
+                />
+              </div>
+              <span class="file-sub">Your live area</span>
+            </div>
+            <textarea
+              id="pasteTextInput"
+              class="unified-self-textarea"
+              placeholder="Type or paste any amount of text here… Other users' live text appears right here in this same box with their number &amp; name."
+            ></textarea>
+          </div>
+        </div>
+      </div>
 
       <div class="actions-bar">
         <div class="card-subtitle" id="textCharCount">0 characters · 0 lines</div>
