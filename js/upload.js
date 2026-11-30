@@ -174,8 +174,13 @@
       initializedSelfText = true;
     }
 
+    const activeSet = Array.isArray(activeUsers) ? new Set(activeUsers) : null;
     const others = latestSlots.filter(
-      (s) => s.userNum !== currentUserNum && s.text && s.text.length > 0
+      (s) =>
+        s.userNum !== currentUserNum &&
+        s.text &&
+        s.text.length > 0 &&
+        (!activeSet || activeSet.has(s.userNum))
     );
 
     livePeersFeed.innerHTML = "";
