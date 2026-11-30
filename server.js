@@ -17,7 +17,7 @@ const ROOT = __dirname;
 const UPLOADS_DIR = path.join(ROOT, "uploads");
 const LIVE_FILE = path.join(UPLOADS_DIR, "live", "live-clip.txt");
 const INLINE_SSE_LIMIT = 512 * 1024;
-const CLIENT_TTL_MS = 30000;
+const CLIENT_TTL_MS = 180000; // 3-minute grace for backgrounded/switched tabs; explicit tab close removes immediately
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -59,21 +59,54 @@ function getUserNamesObject() {
   return obj;
 }
 
-function getActiveUserNums() {
+function pruneExpiredClients() {
   const now = Date.now();
+  let changed = false;
+  const connectedCids = new Set(Array.from(sseClients.values()).map((i) => i.clientId));
+  for (const [cid, ts] of Array.from(clientLastSeen.entries())) {
+    if (connectedCids.has(cid)) continue;
+    if (now - ts > CLIENT_TTL_MS) {
+      const uNum = clientToUserNum.get(cid);
+      clientLastSeen.delete(cid);
+      clientToUserNum.delete(cid);
+      if (uNum != null) {
+        const stillHeld = Array.from(sseClients.values()).some((i) => i.userNum === uNum);
+        if (!stillHeld) {
+          slots.delete(uNum);
+          userNames.delete(uNum);
+        }
+      }
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function getActiveUserNums() {
+  pruneExpiredClients();
   const active = new Set();
   for (const info of sseClients.values()) {
     active.add(info.userNum);
   }
-  for (const [cid, ts] of clientLastSeen.entries()) {
-    if (now - ts <= CLIENT_TTL_MS && clientToUserNum.has(cid)) {
+  for (const [cid] of clientLastSeen.entries()) {
+    if (clientToUserNum.has(cid)) {
       active.add(clientToUserNum.get(cid));
-    } else if (now - ts > CLIENT_TTL_MS * 4) {
-      clientLastSeen.delete(cid);
     }
   }
   return active;
 }
+
+setInterval(() => {
+  if (pruneExpiredClients()) {
+    const remaining = getActiveUsersList();
+    broadcastSSE("presence", {
+      clients: remaining.length,
+      activeUsers: remaining,
+      userNames: getUserNamesObject(),
+      slots: getAllSerializedSlots()
+    });
+  }
+}, 15000);
 
 function assignUserNum(clientId) {
   const now = Date.now();
@@ -248,14 +281,8 @@ const server = http.createServer((req, res) => {
     req.on("close", () => {
       clearInterval(keepAlive);
       sseClients.delete(res);
-      const stillOnline = Array.from(sseClients.values()).some((info) => info.userNum === userNum);
-      if (!stillOnline) {
-        clientLastSeen.delete(clientId);
-        clientToUserNum.delete(clientId);
-        slots.delete(userNum);
-        userNames.delete(userNum);
-        fs.mkdirSync(path.dirname(LIVE_FILE), { recursive: true });
-        fs.writeFile(LIVE_FILE, getCombinedText(), "utf8", () => {});
+      if (clientToUserNum.has(clientId)) {
+        clientLastSeen.set(clientId, Date.now());
       }
       const remaining = getActiveUsersList();
       broadcastSSE("presence", {
@@ -300,6 +327,16 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (url.pathname === "/api/live/ping" && req.method === "POST") {
+    const clientId = url.searchParams.get("clientId") || (req.headers["x-client-id"] ? String(req.headers["x-client-id"]) : null);
+    if (clientId) {
+      const userNum = assignUserNum(clientId);
+      const initName = sanitizeDisplayName(url.searchParams.get("name"));
+      if (initName) userNames.set(userNum, initName);
+    }
+    return sendJson(res, 200, { ok: true, activeUsers: getActiveUsersList() });
+  }
+
   if (url.pathname === "/api/live/leave" && req.method === "POST") {
     const clientId = url.searchParams.get("clientId") || (req.headers["x-client-id"] ? String(req.headers["x-client-id"]) : null);
     const tabId = url.searchParams.get("tabId") || (req.headers["x-tab-id"] ? String(req.headers["x-tab-id"]) : null);
@@ -317,6 +354,8 @@ const server = http.createServer((req, res) => {
         if (uNum != null) {
           slots.delete(uNum);
           userNames.delete(uNum);
+          fs.mkdirSync(path.dirname(LIVE_FILE), { recursive: true });
+          fs.writeFile(LIVE_FILE, getCombinedText(), "utf8", () => {});
         }
       }
       const remaining = getActiveUsersList();

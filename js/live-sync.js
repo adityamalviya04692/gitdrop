@@ -196,6 +196,9 @@
 
     function connectLocalSSE() {
       if (closed) return;
+      if (eventSource) {
+        try { eventSource.close(); } catch (_) {}
+      }
       setStatus("connecting");
       eventSource = new EventSource(`${apiBase}/api/live/stream?${buildQuery()}`);
 
@@ -412,8 +415,11 @@
         .join("\n\n");
     }
 
-    function notifyLeave() {
+    let heartbeatTimer = null;
+
+    function notifyLeave(e) {
       if (apiBase === null) return;
+      if (e && e.persisted) return;
       try {
         if (navigator.sendBeacon) {
           navigator.sendBeacon(
@@ -423,6 +429,26 @@
       } catch (_) {}
     }
 
+    function sendHeartbeat() {
+      if (apiBase === null || closed) return;
+      fetch(`${apiBase}/api/live/ping?${buildQuery()}`, { method: "POST", keepalive: true }).catch(() => {});
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === "visible" && !closed) {
+        sendHeartbeat();
+        if (apiBase === "") {
+          if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
+            connectLocalSSE();
+          }
+        } else if (apiBase) {
+          if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
+            connectWorkerWS();
+          }
+        }
+      }
+    }
+
     function start() {
       if (apiBase === null) {
         setStatus("unconfigured");
@@ -430,6 +456,8 @@
       }
       window.addEventListener("pagehide", notifyLeave);
       window.addEventListener("beforeunload", notifyLeave);
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+      heartbeatTimer = setInterval(sendHeartbeat, 25000);
       if (apiBase === "") {
         connectLocalSSE();
       } else {
@@ -441,6 +469,8 @@
       closed = true;
       window.removeEventListener("pagehide", notifyLeave);
       window.removeEventListener("beforeunload", notifyLeave);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       for (const t of typingTimers.values()) clearTimeout(t);
       stopFallbackPolling();

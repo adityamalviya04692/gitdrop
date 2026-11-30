@@ -105,15 +105,35 @@ export class LiveClipRoom {
     }
   }
 
-  getActiveUserNums() {
+  pruneExpiredClients() {
     const now = Date.now();
+    const connectedCids = new Set(Array.from(this.sockets.values()).map((i) => i.clientId));
+    for (const [cid, ts] of Array.from(this.clientLastSeen.entries())) {
+      if (connectedCids.has(cid)) continue;
+      if (now - ts > 180000) {
+        const uNum = this.clientToUserNum.get(cid);
+        this.clientLastSeen.delete(cid);
+        this.clientToUserNum.delete(cid);
+        if (uNum != null) {
+          const stillHeld = Array.from(this.sockets.values()).some((i) => i.userNum === uNum);
+          if (!stillHeld) {
+            this.slots.delete(uNum);
+            this.userNames.delete(uNum);
+            this.state.waitUntil(this.state.storage.put("user_names", this.getUserNamesObject()));
+            this.state.waitUntil(this.persistSlot({ userNum: uNum, clientId: cid, text: "", version: 0, updatedAt: null }));
+          }
+        }
+      }
+    }
+  }
+
+  getActiveUserNums() {
+    this.pruneExpiredClients();
     const active = new Set();
     for (const info of this.sockets.values()) active.add(info.userNum);
-    for (const [cid, ts] of this.clientLastSeen.entries()) {
-      if (now - ts <= 30000 && this.clientToUserNum.has(cid)) {
+    for (const [cid] of this.clientLastSeen.entries()) {
+      if (this.clientToUserNum.has(cid)) {
         active.add(this.clientToUserNum.get(cid));
-      } else if (now - ts > 120000) {
-        this.clientLastSeen.delete(cid);
       }
     }
     return active;
@@ -263,14 +283,8 @@ export class LiveClipRoom {
 
       server.addEventListener("close", () => {
         this.sockets.delete(server);
-        const stillOnline = Array.from(this.sockets.values()).some((info) => info.userNum === userNum);
-        if (!stillOnline) {
-          this.clientLastSeen.delete(clientId);
-          this.clientToUserNum.delete(clientId);
-          this.slots.delete(userNum);
-          this.userNames.delete(userNum);
-          this.state.waitUntil(this.state.storage.put("user_names", this.getUserNamesObject()));
-          this.state.waitUntil(this.persistSlot({ userNum, clientId, text: "", version: 0, updatedAt: null }));
+        if (this.clientToUserNum.has(clientId)) {
+          this.clientLastSeen.set(clientId, Date.now());
         }
         const remaining = this.getActiveUsersList();
         this.broadcast({
@@ -314,6 +328,19 @@ export class LiveClipRoom {
         200,
         this.env
       );
+    }
+
+    if (url.pathname === "/api/live/ping" && request.method === "POST") {
+      const clientId = url.searchParams.get("clientId") || request.headers.get("X-Client-Id") || null;
+      if (clientId) {
+        const userNum = this.assignUserNum(clientId);
+        const initName = this.sanitizeDisplayName(url.searchParams.get("name"));
+        if (initName) {
+          this.userNames.set(userNum, initName);
+          this.state.waitUntil(this.state.storage.put("user_names", this.getUserNamesObject()));
+        }
+      }
+      return jsonResponse({ ok: true, activeUsers: this.getActiveUsersList() }, 200, this.env);
     }
 
     if (url.pathname === "/api/live/leave" && request.method === "POST") {
