@@ -1,94 +1,159 @@
 /**
- * GitDrop Real-Time Live Text Sync Client
- * ---------------------------------------
- * Syncs arbitrarily large pasted text instantaneously across devices with zero page refresh:
- * - Local Server Mode : Server-Sent Events (/api/live/stream) + POST/GET raw UTF-8
- * - Worker Live Mode  : WebSockets (wss://<worker>/api/live/ws) + POST/GET raw UTF-8
- * - Handles multi-MB text cleanly by fetching /api/live/raw when payload > 512 KB.
+ * GitDrop Multi-User Real-Time Live Text Sync Client
+ * --------------------------------------------------
+ * Assigns each open device a numbered marker (1, 2, 3, ...) and keeps
+ * every user's live text in its own slot so simultaneous typing NEVER overwrites.
  */
 (function (root) {
-  function createLiveSync({ apiBase, onText, onStatus }) {
-    const clientId =
-      (typeof crypto !== "undefined" && crypto.randomUUID)
-        ? crypto.randomUUID()
-        : `client_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  function getSessionClientId() {
+    let id = sessionStorage.getItem("gitdrop_live_client_id");
+    if (!id) {
+      id =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `client_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      sessionStorage.setItem("gitdrop_live_client_id", id);
+    }
+    return id;
+  }
 
-    let lastVersion = -1;
+  function createLiveSync({ apiBase, onSlotsChange, onUserNum, onStatus }) {
+    const clientId = getSessionClientId();
+    const slotsMap = new Map(); // userNum -> { userNum, clientId, text, version, size, updatedAt, typing }
+    const typingTimers = new Map(); // userNum -> timeoutId
+
+    let myUserNum = null;
+    let connectedCount = 1;
     let closed = false;
     let eventSource = null;
     let socket = null;
     let reconnectTimer = null;
     let pollTimer = null;
 
-    function setStatus(state, detail) {
-      if (typeof onStatus === "function") onStatus(state, detail);
+    function setStatus(state, detail = {}) {
+      if (typeof onStatus === "function") {
+        onStatus(state, { clients: connectedCount, yourUserNum: myUserNum, ...detail });
+      }
     }
 
-    async function handleIncomingEvent(evt) {
-      if (!evt || typeof evt.version !== "number") return;
-      if (evt.version <= lastVersion) return;
-
-      // Skip overwriting our own textarea if we were the sender of this exact version
-      const isSelf = evt.senderId && evt.senderId === clientId;
-      lastVersion = evt.version;
-
-      if (isSelf) {
-        setStatus("connected", {
-          updatedAt: evt.updatedAt,
-          size: evt.size,
-          clients: evt.clients,
-          fromSelf: true
-        });
-        return;
+    function emitSlots() {
+      if (typeof onSlotsChange === "function") {
+        const list = Array.from(slotsMap.values()).sort((a, b) => a.userNum - b.userNum);
+        onSlotsChange(list, myUserNum);
       }
+    }
 
-      let text = typeof evt.text === "string" ? evt.text : "";
-      if (evt.fetchRaw) {
-        setStatus("syncing", { size: evt.size, updatedAt: evt.updatedAt });
+    function markTyping(userNum) {
+      const slot = slotsMap.get(userNum);
+      if (!slot) return;
+      slot.typing = true;
+      if (typingTimers.has(userNum)) clearTimeout(typingTimers.get(userNum));
+      typingTimers.set(
+        userNum,
+        setTimeout(() => {
+          const cur = slotsMap.get(userNum);
+          if (cur) {
+            cur.typing = false;
+            emitSlots();
+          }
+          typingTimers.delete(userNum);
+        }, 1600)
+      );
+    }
+
+    async function applySlot(rawSlot, isInitial) {
+      if (!rawSlot || typeof rawSlot.userNum !== "number") return;
+      const existing = slotsMap.get(rawSlot.userNum);
+      if (existing && rawSlot.version <= existing.version) return;
+
+      const isSelf = rawSlot.userNum === myUserNum || rawSlot.clientId === clientId;
+
+      let text = typeof rawSlot.text === "string" ? rawSlot.text : existing ? existing.text : "";
+      if (rawSlot.fetchRaw && !isSelf) {
+        setStatus("syncing", { size: rawSlot.size, updatedAt: rawSlot.updatedAt });
         try {
-          const res = await fetch(`${apiBase}/api/live/raw`, { cache: "no-store" });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          text = await res.text();
-          if (evt.version !== lastVersion) return;
+          const res = await fetch(`${apiBase}/api/live/raw?user=${encodeURIComponent(rawSlot.userNum)}`, {
+            cache: "no-store"
+          });
+          if (res.ok) text = await res.text();
         } catch (err) {
           setStatus("error", { message: err.message });
           return;
         }
       }
 
-      if (typeof onText === "function") {
-        onText(text, evt);
+      const nextSlot = {
+        userNum: rawSlot.userNum,
+        clientId: rawSlot.clientId,
+        text: isSelf && existing ? existing.text : text,
+        version: rawSlot.version,
+        size: rawSlot.size || new Blob([text]).size,
+        updatedAt: rawSlot.updatedAt,
+        typing: false
+      };
+
+      slotsMap.set(rawSlot.userNum, nextSlot);
+
+      if (!isInitial && !isSelf) {
+        markTyping(rawSlot.userNum);
       }
-      setStatus("connected", {
-        updatedAt: evt.updatedAt,
-        size: evt.size,
-        clients: evt.clients,
-        fromSelf: false
-      });
+
+      emitSlots();
+      setStatus("connected", { updatedAt: rawSlot.updatedAt, size: nextSlot.size });
+    }
+
+    async function handleInit(payload) {
+      if (typeof payload.yourUserNum === "number") {
+        myUserNum = payload.yourUserNum;
+        if (typeof onUserNum === "function") onUserNum(myUserNum);
+      }
+      if (typeof payload.clients === "number") {
+        connectedCount = payload.clients;
+      }
+      if (Array.isArray(payload.slots)) {
+        for (const s of payload.slots) {
+          await applySlot(s, true);
+        }
+      }
+      emitSlots();
+      setStatus("connected");
+    }
+
+    function handlePresence(payload) {
+      if (typeof payload.clients === "number") {
+        connectedCount = payload.clients;
+        setStatus("connected");
+      }
     }
 
     function connectLocalSSE() {
       if (closed) return;
       setStatus("connecting");
-      eventSource = new EventSource(`${apiBase}/api/live/stream`);
+      eventSource = new EventSource(`${apiBase}/api/live/stream?clientId=${encodeURIComponent(clientId)}`);
 
-      eventSource.onopen = () => {
-        setStatus("connected");
-      };
+      eventSource.onopen = () => setStatus("connected");
 
-      eventSource.addEventListener("live", (e) => {
+      eventSource.addEventListener("init", (e) => {
         try {
-          const data = JSON.parse(e.data);
-          handleIncomingEvent(data);
-        } catch (_) {
-          // ignore malformed event
-        }
+          handleInit(JSON.parse(e.data));
+        } catch (_) {}
       });
 
-      eventSource.onerror = () => {
-        setStatus("reconnecting");
-        // EventSource auto-reconnects natively
-      };
+      eventSource.addEventListener("slot", (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          if (typeof data.clients === "number") connectedCount = data.clients;
+          applySlot(data.slot, false);
+        } catch (_) {}
+      });
+
+      eventSource.addEventListener("presence", (e) => {
+        try {
+          handlePresence(JSON.parse(e.data));
+        } catch (_) {}
+      });
+
+      eventSource.onerror = () => setStatus("reconnecting");
     }
 
     function connectWorkerWS() {
@@ -96,7 +161,7 @@
       setStatus("connecting");
       const wsBase = apiBase.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
       try {
-        socket = new WebSocket(`${wsBase}/api/live/ws`);
+        socket = new WebSocket(`${wsBase}/api/live/ws?clientId=${encodeURIComponent(clientId)}`);
       } catch (_) {
         startFallbackPolling();
         return;
@@ -110,10 +175,15 @@
       socket.onmessage = (e) => {
         try {
           const data = JSON.parse(e.data);
-          handleIncomingEvent(data);
-        } catch (_) {
-          // ignore malformed frame
-        }
+          if (data.type === "init") {
+            handleInit(data);
+          } else if (data.type === "slot") {
+            if (typeof data.clients === "number") connectedCount = data.clients;
+            applySlot(data.slot, false);
+          } else if (data.type === "presence") {
+            handlePresence(data);
+          }
+        } catch (_) {}
       };
 
       socket.onclose = () => {
@@ -133,13 +203,22 @@
       if (pollTimer || closed) return;
       pollTimer = setInterval(async () => {
         try {
-          const res = await fetch(`${apiBase}/api/live`, { cache: "no-store" });
+          const res = await fetch(`${apiBase}/api/live?clientId=${encodeURIComponent(clientId)}`, {
+            cache: "no-store"
+          });
           if (res.ok) {
             const data = await res.json();
-            handleIncomingEvent(data);
+            if (typeof data.yourUserNum === "number" && myUserNum === null) {
+              myUserNum = data.yourUserNum;
+              if (typeof onUserNum === "function") onUserNum(myUserNum);
+            }
+            if (typeof data.clients === "number") connectedCount = data.clients;
+            if (Array.isArray(data.slots)) {
+              for (const s of data.slots) await applySlot(s, false);
+            }
           }
         } catch (_) {}
-      }, 2000);
+      }, 1500);
     }
 
     function stopFallbackPolling() {
@@ -153,7 +232,8 @@
       if (apiBase === null) {
         throw new Error("Live Sync requires WORKER_URL in js/config.js or `node server.js` locally.");
       }
-      if (new Blob([text]).size > 4 * 1024 * 1024) {
+      const str = String(text || "");
+      if (new Blob([str]).size > 4 * 1024 * 1024) {
         throw new Error("Live Sync supports up to 4 MB per update.");
       }
       const res = await fetch(`${apiBase}/api/live`, {
@@ -162,22 +242,40 @@
           "Content-Type": "text/plain; charset=utf-8",
           "X-Client-Id": clientId
         },
-        body: String(text || "")
+        body: str
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || `HTTP ${res.status}`);
       }
-      if (typeof data.version === "number") {
-        lastVersion = Math.max(lastVersion, data.version);
+      if (typeof data.userNum === "number") {
+        if (myUserNum !== data.userNum) {
+          myUserNum = data.userNum;
+          if (typeof onUserNum === "function") onUserNum(myUserNum);
+        }
+        slotsMap.set(data.userNum, {
+          userNum: data.userNum,
+          clientId,
+          text: str,
+          version: data.version || 1,
+          size: data.size || new Blob([str]).size,
+          updatedAt: data.updatedAt,
+          typing: false
+        });
       }
-      setStatus("connected", {
-        updatedAt: data.updatedAt,
-        size: data.size,
-        clients: data.clients,
-        fromSelf: true
-      });
+      if (typeof data.clients === "number") connectedCount = data.clients;
+      emitSlots();
+      setStatus("connected", { updatedAt: data.updatedAt, size: data.size });
       return data;
+    }
+
+    function getCombinedText() {
+      const nonEmpty = Array.from(slotsMap.values())
+        .filter((s) => s.text && s.text.length > 0)
+        .sort((a, b) => a.userNum - b.userNum);
+      if (nonEmpty.length === 0) return "";
+      if (nonEmpty.length === 1) return nonEmpty[0].text;
+      return nonEmpty.map((s) => `[${s.userNum}]\n${s.text}`).join("\n\n");
     }
 
     function start() {
@@ -195,12 +293,20 @@
     function destroy() {
       closed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      for (const t of typingTimers.values()) clearTimeout(t);
       stopFallbackPolling();
       if (eventSource) eventSource.close();
       if (socket) socket.close();
     }
 
-    return { start, push, destroy, clientId };
+    return {
+      start,
+      push,
+      destroy,
+      getCombinedText,
+      getUserNum: () => myUserNum,
+      clientId
+    };
   }
 
   root.GitDropLiveSync = { createLiveSync };

@@ -1,11 +1,9 @@
 /**
- * Zero-dependency local server for GitDrop (Upload + Vault + Real-Time Live Text Sync).
+ * Zero-dependency local server for GitDrop (Upload + Vault + Multi-User Real-Time Live Sync).
  * Run: `node server.js`
  *   - Upload Portal : http://localhost:3000/
  *   - Live Text Sync: http://localhost:3000/live.html
  *   - File Vault    : http://localhost:3000/vault.html
- *
- * To access from another device on the same Wi-Fi/LAN, open http://<your-mac-ip>:3000/
  */
 const http = require("http");
 const fs = require("fs");
@@ -37,49 +35,68 @@ const MIME = {
   ".yml": "text/plain; charset=utf-8"
 };
 
-const liveState = {
-  version: 0,
-  text: "",
-  updatedAt: null,
-  senderId: null
-};
+// Multi-user real-time live sync state: each connected device gets a numbered marker (1, 2, 3, ...)
+const clientToUserNum = new Map(); // clientId -> userNum
+const slots = new Map(); // userNum -> { userNum, clientId, text, version, updatedAt }
+const sseClients = new Map(); // res -> { clientId, userNum }
 
-if (fs.existsSync(LIVE_FILE)) {
-  try {
-    liveState.text = fs.readFileSync(LIVE_FILE, "utf8");
-    liveState.version = 1;
-    liveState.updatedAt = fs.statSync(LIVE_FILE).mtime.toISOString();
-  } catch (_) {
-    // ignore startup read error
+function assignUserNum(clientId) {
+  if (clientId && clientToUserNum.has(clientId)) {
+    return clientToUserNum.get(clientId);
   }
+  // Find lowest available positive integer not currently used by an active client or non-empty slot
+  const activeNums = new Set();
+  for (const info of sseClients.values()) {
+    activeNums.add(info.userNum);
+  }
+  for (const [num, slot] of slots.entries()) {
+    if (slot.text && slot.text.length > 0) activeNums.add(num);
+  }
+  let candidate = 1;
+  while (activeNums.has(candidate)) candidate++;
+  if (clientId) clientToUserNum.set(clientId, candidate);
+  return candidate;
 }
 
-const sseClients = new Set();
+function serializeSlot(slot) {
+  const size = Buffer.byteLength(slot.text || "", "utf8");
+  const base = {
+    userNum: slot.userNum,
+    clientId: slot.clientId,
+    version: slot.version,
+    size,
+    updatedAt: slot.updatedAt
+  };
+  if (size <= INLINE_SSE_LIMIT) {
+    return { ...base, text: slot.text || "", fetchRaw: false };
+  }
+  return { ...base, fetchRaw: true };
+}
 
-function broadcastLive(payload) {
-  const msg = `event: live\ndata: ${JSON.stringify(payload)}\n\n`;
-  for (const res of sseClients) {
+function getAllSerializedSlots() {
+  return Array.from(slots.values())
+    .sort((a, b) => a.userNum - b.userNum)
+    .map(serializeSlot);
+}
+
+function getCombinedText() {
+  const nonEmpty = Array.from(slots.values())
+    .filter((s) => s.text && s.text.length > 0)
+    .sort((a, b) => a.userNum - b.userNum);
+  if (nonEmpty.length === 0) return "";
+  if (nonEmpty.length === 1) return nonEmpty[0].text;
+  return nonEmpty.map((s) => `[${s.userNum}]\n${s.text}`).join("\n\n");
+}
+
+function broadcastSSE(eventName, payload) {
+  const msg = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const res of sseClients.keys()) {
     try {
       res.write(msg);
     } catch (_) {
       sseClients.delete(res);
     }
   }
-}
-
-function buildLiveEvent() {
-  const bytes = Buffer.byteLength(liveState.text, "utf8");
-  const base = {
-    version: liveState.version,
-    size: bytes,
-    updatedAt: liveState.updatedAt,
-    senderId: liveState.senderId,
-    clients: sseClients.size
-  };
-  if (bytes <= INLINE_SSE_LIMIT) {
-    return { ...base, text: liveState.text, fetchRaw: false };
-  }
-  return { ...base, fetchRaw: true };
 }
 
 function sendJson(res, status, obj) {
@@ -107,6 +124,7 @@ function walkUploads(dir, relBase = "") {
         path: repoPath,
         folder,
         size: stat.size,
+        updatedAt: stat.mtimeMs,
         downloadUrl: `/${repoPath.split("/").map(encodeURIComponent).join("/")}`
       });
     }
@@ -138,16 +156,30 @@ function getLanIps() {
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
 
-  // --- Real-Time Live Text Sync Endpoints ---
+  // --- Multi-User Real-Time Live Text Sync Endpoints ---
   if (url.pathname === "/api/live/stream" && req.method === "GET") {
+    const clientId = url.searchParams.get("clientId") || `anon_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const userNum = assignUserNum(clientId);
+
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive"
     });
     res.write(": connected\n\n");
-    sseClients.add(res);
-    res.write(`event: live\ndata: ${JSON.stringify(buildLiveEvent())}\n\n`);
+    sseClients.set(res, { clientId, userNum });
+
+    // Send initial assignment + all active user slots to this client
+    res.write(
+      `event: init\ndata: ${JSON.stringify({
+        yourUserNum: userNum,
+        clients: sseClients.size,
+        slots: getAllSerializedSlots()
+      })}\n\n`
+    );
+
+    // Notify everyone of updated connected count
+    broadcastSSE("presence", { clients: sseClients.size });
 
     const keepAlive = setInterval(() => {
       try {
@@ -161,22 +193,35 @@ const server = http.createServer((req, res) => {
     req.on("close", () => {
       clearInterval(keepAlive);
       sseClients.delete(res);
+      broadcastSSE("presence", { clients: sseClients.size });
     });
     return;
   }
 
   if (url.pathname === "/api/live" && req.method === "GET") {
-    return sendJson(res, 200, buildLiveEvent());
+    const clientId = url.searchParams.get("clientId") || null;
+    const yourUserNum = clientId ? assignUserNum(clientId) : null;
+    return sendJson(res, 200, {
+      yourUserNum,
+      clients: sseClients.size,
+      slots: getAllSerializedSlots()
+    });
   }
 
   if (url.pathname === "/api/live/raw" && req.method === "GET") {
+    const userParam = url.searchParams.get("user");
+    let text = "";
+    if (userParam) {
+      const slot = slots.get(Number(userParam));
+      text = slot ? slot.text : "";
+    } else {
+      text = getCombinedText();
+    }
     res.writeHead(200, {
       "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "no-store",
-      "X-Live-Version": String(liveState.version),
-      "X-Live-Updated-At": liveState.updatedAt || ""
+      "Cache-Control": "no-store"
     });
-    return res.end(liveState.text);
+    return res.end(text);
   }
 
   if (url.pathname === "/api/live" && req.method === "POST") {
@@ -185,23 +230,34 @@ const server = http.createServer((req, res) => {
     req.on("end", () => {
       try {
         const text = Buffer.concat(chunks).toString("utf8");
-        const senderId = req.headers["x-client-id"] ? String(req.headers["x-client-id"]) : null;
-        liveState.text = text;
-        liveState.version += 1;
-        liveState.updatedAt = new Date().toISOString();
-        liveState.senderId = senderId;
+        const clientId = req.headers["x-client-id"] ? String(req.headers["x-client-id"]) : `anon_${Date.now()}`;
+        const userNum = assignUserNum(clientId);
+        const prev = slots.get(userNum);
+        const nextSlot = {
+          userNum,
+          clientId,
+          text,
+          version: (prev ? prev.version : 0) + 1,
+          updatedAt: new Date().toISOString()
+        };
+        slots.set(userNum, nextSlot);
 
+        // Persist combined text snapshot asynchronously
         fs.mkdirSync(path.dirname(LIVE_FILE), { recursive: true });
-        fs.writeFile(LIVE_FILE, text, "utf8", () => {});
+        fs.writeFile(LIVE_FILE, getCombinedText(), "utf8", () => {});
 
-        const evt = buildLiveEvent();
-        broadcastLive(evt);
+        const serialized = serializeSlot(nextSlot);
+        broadcastSSE("slot", {
+          slot: serialized,
+          clients: sseClients.size
+        });
 
         return sendJson(res, 200, {
           ok: true,
-          version: liveState.version,
-          size: evt.size,
-          updatedAt: liveState.updatedAt,
+          userNum,
+          version: nextSlot.version,
+          size: serialized.size,
+          updatedAt: nextSlot.updatedAt,
           clients: sseClients.size
         });
       } catch (err) {

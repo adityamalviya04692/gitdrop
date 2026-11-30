@@ -27,7 +27,7 @@
       <h1>Drop any file. Paste &amp; sync text live across devices.</h1>
       <p>
         Upload any format — YAML, Dockerfile, code, archives, data, docs, or binaries — capture screenshots,
-        or paste text to read it instantaneously on another device without refreshing.
+        or type/paste together live across devices without refreshing.
       </p>
     </section>
 
@@ -85,7 +85,7 @@
       <div id="imageQueue" class="thumb-grid"></div>
     </section>
 
-    <!-- Live Cross-Device Text Sync + Auto-Save as .txt -->
+    <!-- Multi-User Live Cross-Device Text Sync -->
     <section class="card">
       <div class="card-header" style="flex-wrap:wrap;">
         <div>
@@ -97,7 +97,7 @@
             </span>
           </div>
           <div class="card-subtitle">
-            Text syncs automatically to the public <a href="live">Live Sync</a> pad. Anyone with the link can read or edit it. Limit 4 MB per update.
+            Each device gets a numbered marker (<strong>1</strong>, <strong>2</strong>, <strong>3</strong>…) so multiple people can type or paste simultaneously without overwriting each other. Also openable full-screen on <a href="live">Live Sync</a>.
           </div>
         </div>
         <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-muted); cursor:pointer;">
@@ -106,21 +106,29 @@
         </label>
       </div>
 
-      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+      <!-- Other Users Typing Live -->
+      <div id="livePeersFeed" class="live-peers-feed"></div>
+
+      <!-- Your Own Numbered Live Box -->
+      <div class="you-marker-row">
+        <div class="live-peer-title">
+          <span class="user-marker user-c1" id="yourUserMarker">1</span>
+          <span id="yourUserLabel">You (User 1)</span>
+        </div>
         <input
           type="text"
           id="textFilenameInput"
           class="input"
-          style="flex:1; min-width:220px;"
-          placeholder="Optional filename when saving to Vault (e.g. notes.txt, deploy.yaml)"
+          style="max-width:340px; padding:6px 10px; font-size:0.82rem;"
+          placeholder="Optional Vault filename (e.g. notes.txt)"
         />
       </div>
 
       <textarea
         id="pasteTextInput"
         class="textarea"
-        style="min-height:180px; font-family:var(--mono); font-size:0.85rem;"
-        placeholder="Paste or type text to share on the public Live Sync pad."
+        style="min-height:170px; font-family:var(--mono); font-size:0.85rem;"
+        placeholder="Type or paste any amount of text here… Broadcasts live under your numbered marker with zero refresh."
       ></textarea>
 
       <div class="actions-bar">
@@ -128,7 +136,7 @@
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button class="btn btn-secondary btn-sm" id="copyLiveTextBtn" type="button" disabled>Copy All</button>
           <button class="btn btn-secondary btn-sm" id="downloadLiveTextBtn" type="button" disabled>Download .txt</button>
-          <button class="btn btn-secondary btn-sm" id="clearTextBtn" type="button" disabled>Clear</button>
+          <button class="btn btn-secondary btn-sm" id="clearTextBtn" type="button" disabled>Clear Mine</button>
           <button class="btn btn-primary btn-sm" id="saveTextBtn" type="button" disabled>Save to Vault</button>
         </div>
       </div>
