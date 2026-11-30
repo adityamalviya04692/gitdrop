@@ -1,0 +1,374 @@
+2026-11-30T11:27:18.4299325Z ##[section]Starting: Helm deployment
+2026-11-30T11:27:18.4306390Z ==============================================================================
+2026-11-30T11:27:18.4306496Z Task         : Package and deploy Helm charts
+2026-11-30T11:27:18.4306572Z Description  : Deploy, configure, update a Kubernetes cluster in Azure Container Service by running helm commands
+2026-11-30T11:27:18.4306681Z Version      : 1.283.2
+2026-11-30T11:27:18.4306744Z Author       : Microsoft Corporation
+2026-11-30T11:27:18.4306810Z Help         : https://aka.ms/azpipes-helm-tsg
+2026-11-30T11:27:18.4306883Z ==============================================================================
+2026-11-30T11:27:20.9044582Z [Host] Selected Node version: Node24 (Strategy: Node24Strategy)
+2026-11-30T11:27:21.9937288Z [command]/mnt/vss/_work/_temp/60d4f0f3-14d8-4fb2-bb57-503b1984f141/bin/linux_amd64/kubelogin convert-kubeconfig -l workloadidentity
+2026-11-30T11:27:22.0114919Z 
+2026-11-30T11:27:22.7003969Z [command]/usr/local/bin/helm upgrade --namespace ehcleaner --install --reset-values --force --values /mnt/vss/_work/1/build/pushed-images-prd/images.values.yaml --set environment=dev,podIdentityName=mcs-eun-dev-enhclr-pod-mi,sqlServer=mcseundevmssql.database.windows.net,sqlDatabase=enhclr-v1,storageAccountUrl=https://devcdpengstland01.blob.core.windows.net/,containerName=engine-history-cleaner,azureSubscriptionId=4f9b8ba8-ea74-4fa2-97a6-fdda42e4c4a3,azureResourceGroup=rg-dev-cdp-aft-ehc-app,adfName=dev-cdp-aft-ehc-adf-01,adfRawPipelineName=ehc_pl_landing_to_volume,adfNasPipelineName=ehc_pl_nas_to_landing,adfLandingPipelineName=ehc_pl_landing_to_nas,userAccessIssuer=https://api-dev.rolls-royce.io/internal/user-access-service/v2/,userAccessAudience=https://api-dev.rolls-royce.io/internal/user-access-service/v2/,userAccessExchangeAppId=0209f3f7-9c6e-402c-b9bb-1381f39f1a7b,httpTimeoutSeconds=5,adfRequestTimeoutSeconds=60,allowedOrigins=https://digital-dev.rolls-royce.com --wait --debug enhclr-v1 /mnt/vss/_work/1/s/release/helm
+2026-11-30T11:32:23.2761233Z history.go:56: 2026-11-30 11:27:22.396944707 +0000 UTC m=+0.372780955 [debug] getting history for release enhclr-v1
+2026-11-30T11:32:23.2782937Z upgrade.go:164: 2026-11-30 11:27:22.475761748 +0000 UTC m=+0.451597996 [debug] preparing upgrade for enhclr-v1
+2026-11-30T11:32:23.2783319Z upgrade.go:555: 2026-11-30 11:27:22.557864493 +0000 UTC m=+0.533700751 [debug] resetting values to the chart's original version
+2026-11-30T11:32:23.2783681Z upgrade.go:172: 2026-11-30 11:27:22.797662621 +0000 UTC m=+0.773498879 [debug] performing update for enhclr-v1
+2026-11-30T11:32:23.2784043Z upgrade.go:375: 2026-11-30 11:27:22.983657566 +0000 UTC m=+0.959493823 [debug] creating upgraded release for enhclr-v1
+2026-11-30T11:32:23.2784835Z client.go:388: 2026-11-30 11:27:23.050836591 +0000 UTC m=+1.026672849 [debug] checking 3 resources for changes
+2026-11-30T11:32:23.2785218Z client.go:717: 2026-11-30 11:27:23.089963184 +0000 UTC m=+1.065799441 [debug] Replaced "enhclr-v1-config" with kind ConfigMap for kind ConfigMap
+2026-11-30T11:32:23.2785609Z I1130 11:27:23.147824   44280 warnings.go:110] "Warning: unknown field \"spec.template.spec.containers[0].tcpSocket\""
+2026-11-30T11:32:23.2785998Z client.go:717: 2026-11-30 11:27:23.148337451 +0000 UTC m=+1.124173709 [debug] Replaced "enhclr-v1" with kind Deployment for kind Deployment
+2026-11-30T11:32:23.2786431Z client.go:717: 2026-11-30 11:27:23.183187571 +0000 UTC m=+1.159023830 [debug] Replaced "enhclr-v1" with kind HorizontalPodAutoscaler for kind HorizontalPodAutoscaler
+2026-11-30T11:32:23.2786873Z upgrade.go:447: 2026-11-30 11:27:23.183230364 +0000 UTC m=+1.159066622 [debug] waiting for release enhclr-v1 resources (created: 0 updated: 3  deleted: 0)
+2026-11-30T11:32:23.2787299Z wait.go:50: 2026-11-30 11:27:23.183251114 +0000 UTC m=+1.159087372 [debug] beginning wait for 3 resources with timeout of 5m0s
+2026-11-30T11:32:23.2787701Z ready.go:303: 2026-11-30 11:27:25.198471986 +0000 UTC m=+3.174308244 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2788363Z ready.go:303: 2026-11-30 11:27:27.199442067 +0000 UTC m=+5.175278335 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2788795Z ready.go:303: 2026-11-30 11:27:29.20919255 +0000 UTC m=+7.185028798 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2789218Z ready.go:303: 2026-11-30 11:27:31.199119578 +0000 UTC m=+9.174955826 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2789646Z ready.go:303: 2026-11-30 11:27:33.205780531 +0000 UTC m=+11.181616789 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2790105Z ready.go:303: 2026-11-30 11:27:35.198453846 +0000 UTC m=+13.174290104 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2790543Z ready.go:303: 2026-11-30 11:27:37.210031312 +0000 UTC m=+15.185867570 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2791011Z ready.go:303: 2026-11-30 11:27:39.203794496 +0000 UTC m=+17.179630755 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2791453Z ready.go:303: 2026-11-30 11:27:41.202309884 +0000 UTC m=+19.178146142 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2791879Z ready.go:303: 2026-11-30 11:27:43.198820744 +0000 UTC m=+21.174656992 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2792449Z ready.go:303: 2026-11-30 11:27:45.205385875 +0000 UTC m=+23.181222153 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2792895Z ready.go:303: 2026-11-30 11:27:47.198831536 +0000 UTC m=+25.174667794 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2793348Z ready.go:303: 2026-11-30 11:27:49.200855115 +0000 UTC m=+27.176691363 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2793793Z ready.go:303: 2026-11-30 11:27:51.204449236 +0000 UTC m=+29.180285494 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2794226Z ready.go:303: 2026-11-30 11:27:53.199849981 +0000 UTC m=+31.175686229 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2794686Z ready.go:303: 2026-11-30 11:27:55.203119159 +0000 UTC m=+33.178955418 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2795283Z ready.go:303: 2026-11-30 11:27:57.205317074 +0000 UTC m=+35.181153352 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2795727Z ready.go:303: 2026-11-30 11:27:59.202495348 +0000 UTC m=+37.178331606 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2796171Z ready.go:303: 2026-11-30 11:28:01.201546718 +0000 UTC m=+39.177382975 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2796613Z ready.go:303: 2026-11-30 11:28:03.211517341 +0000 UTC m=+41.187353599 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2797063Z ready.go:303: 2026-11-30 11:28:05.198771885 +0000 UTC m=+43.174608163 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2797503Z ready.go:303: 2026-11-30 11:28:07.200968589 +0000 UTC m=+45.176804848 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2797938Z ready.go:303: 2026-11-30 11:28:09.204837652 +0000 UTC m=+47.180673910 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2798488Z ready.go:303: 2026-11-30 11:28:11.20000143 +0000 UTC m=+49.175837678 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2798940Z ready.go:303: 2026-11-30 11:28:13.201313117 +0000 UTC m=+51.177149375 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2799380Z ready.go:303: 2026-11-30 11:28:15.203900542 +0000 UTC m=+53.179736800 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2799826Z ready.go:303: 2026-11-30 11:28:17.198423349 +0000 UTC m=+55.174259597 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2800274Z ready.go:303: 2026-11-30 11:28:19.199976342 +0000 UTC m=+57.175812600 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2800723Z ready.go:303: 2026-11-30 11:28:21.206124049 +0000 UTC m=+59.181960308 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2801184Z ready.go:303: 2026-11-30 11:28:23.199161645 +0000 UTC m=+61.174997903 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2801650Z ready.go:303: 2026-11-30 11:28:25.199745993 +0000 UTC m=+63.175582251 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2802230Z ready.go:303: 2026-11-30 11:28:27.206447656 +0000 UTC m=+65.182283914 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2802744Z ready.go:303: 2026-11-30 11:28:29.198206591 +0000 UTC m=+67.174042839 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2803204Z ready.go:303: 2026-11-30 11:28:31.200809978 +0000 UTC m=+69.176646236 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2803683Z ready.go:303: 2026-11-30 11:28:33.204998917 +0000 UTC m=+71.180835175 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2804138Z ready.go:303: 2026-11-30 11:28:35.2036728 +0000 UTC m=+73.179509048 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2804592Z ready.go:303: 2026-11-30 11:28:37.201248829 +0000 UTC m=+75.177085087 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2805242Z ready.go:303: 2026-11-30 11:28:39.204999262 +0000 UTC m=+77.180835520 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2805714Z ready.go:303: 2026-11-30 11:28:41.199005432 +0000 UTC m=+79.174841680 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2806177Z ready.go:303: 2026-11-30 11:28:43.200052554 +0000 UTC m=+81.175888802 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2806621Z ready.go:303: 2026-11-30 11:28:45.208939461 +0000 UTC m=+83.184775719 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2807061Z ready.go:303: 2026-11-30 11:28:47.201103095 +0000 UTC m=+85.176939353 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2807507Z ready.go:303: 2026-11-30 11:28:49.20282813 +0000 UTC m=+87.178664378 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2807962Z ready.go:303: 2026-11-30 11:28:51.201466145 +0000 UTC m=+89.177302404 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2808414Z ready.go:303: 2026-11-30 11:28:53.199731902 +0000 UTC m=+91.175568150 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2808976Z ready.go:303: 2026-11-30 11:28:55.204982254 +0000 UTC m=+93.180818511 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2809436Z ready.go:303: 2026-11-30 11:28:57.204942163 +0000 UTC m=+95.180778441 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2809902Z ready.go:303: 2026-11-30 11:28:59.203973591 +0000 UTC m=+97.179809859 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2810364Z ready.go:303: 2026-11-30 11:29:01.204062598 +0000 UTC m=+99.179898846 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2810830Z ready.go:303: 2026-11-30 11:29:03.201656023 +0000 UTC m=+101.177492282 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2811297Z ready.go:303: 2026-11-30 11:29:05.200960518 +0000 UTC m=+103.176796776 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2811762Z ready.go:303: 2026-11-30 11:29:07.203614581 +0000 UTC m=+105.179450829 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2812360Z ready.go:303: 2026-11-30 11:29:09.202052642 +0000 UTC m=+107.177888890 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2812826Z ready.go:303: 2026-11-30 11:29:11.200705917 +0000 UTC m=+109.176542176 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2813289Z ready.go:303: 2026-11-30 11:29:13.202815783 +0000 UTC m=+111.178652031 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2813753Z ready.go:303: 2026-11-30 11:29:15.203784841 +0000 UTC m=+113.179621099 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2814222Z ready.go:303: 2026-11-30 11:29:17.200605257 +0000 UTC m=+115.176441505 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2814674Z ready.go:303: 2026-11-30 11:29:19.203392339 +0000 UTC m=+117.179228587 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2815137Z ready.go:303: 2026-11-30 11:29:21.201034796 +0000 UTC m=+119.176871054 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2815700Z ready.go:303: 2026-11-30 11:29:23.200036308 +0000 UTC m=+121.175872565 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2816161Z ready.go:303: 2026-11-30 11:29:25.271815329 +0000 UTC m=+123.247651587 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2816628Z ready.go:303: 2026-11-30 11:29:27.29189969 +0000 UTC m=+125.267735948 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2817075Z ready.go:303: 2026-11-30 11:29:29.269230855 +0000 UTC m=+127.245067103 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2817528Z ready.go:303: 2026-11-30 11:29:31.201816075 +0000 UTC m=+129.177652333 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2817981Z ready.go:303: 2026-11-30 11:29:33.201652074 +0000 UTC m=+131.177488322 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2818447Z ready.go:303: 2026-11-30 11:29:35.200598864 +0000 UTC m=+133.176435141 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2818903Z ready.go:303: 2026-11-30 11:29:37.205538894 +0000 UTC m=+135.181375152 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2819466Z ready.go:303: 2026-11-30 11:29:39.20124179 +0000 UTC m=+137.177078048 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2819901Z ready.go:303: 2026-11-30 11:29:41.202993037 +0000 UTC m=+139.178829285 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2820344Z ready.go:303: 2026-11-30 11:29:43.202102047 +0000 UTC m=+141.177938305 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2820826Z ready.go:303: 2026-11-30 11:29:45.200861514 +0000 UTC m=+143.176697772 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2821280Z ready.go:303: 2026-11-30 11:29:47.201096552 +0000 UTC m=+145.176932800 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2821745Z ready.go:303: 2026-11-30 11:29:49.202625689 +0000 UTC m=+147.178461948 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2822341Z ready.go:303: 2026-11-30 11:29:51.202086327 +0000 UTC m=+149.177922575 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2822816Z ready.go:303: 2026-11-30 11:29:53.200817926 +0000 UTC m=+151.176654174 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2823289Z ready.go:303: 2026-11-30 11:29:55.199282302 +0000 UTC m=+153.175118560 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2823750Z ready.go:303: 2026-11-30 11:29:57.201818378 +0000 UTC m=+155.177654637 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2824221Z ready.go:303: 2026-11-30 11:29:59.201877187 +0000 UTC m=+157.177713435 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2824683Z ready.go:303: 2026-11-30 11:30:01.200571682 +0000 UTC m=+159.176407940 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2825173Z ready.go:303: 2026-11-30 11:30:03.201973203 +0000 UTC m=+161.177809491 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2825634Z ready.go:303: 2026-11-30 11:30:05.2000612 +0000 UTC m=+163.175897448 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2826369Z ready.go:303: 2026-11-30 11:30:07.200252593 +0000 UTC m=+165.176088861 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2826827Z ready.go:303: 2026-11-30 11:30:09.202671444 +0000 UTC m=+167.178507702 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2827297Z ready.go:303: 2026-11-30 11:30:11.199708608 +0000 UTC m=+169.175544866 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2827771Z ready.go:303: 2026-11-30 11:30:13.200645666 +0000 UTC m=+171.176481914 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2828236Z ready.go:303: 2026-11-30 11:30:15.202441547 +0000 UTC m=+173.178277805 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2828705Z ready.go:303: 2026-11-30 11:30:17.199042097 +0000 UTC m=+175.174878345 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2829172Z ready.go:303: 2026-11-30 11:30:19.201492872 +0000 UTC m=+177.177329131 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2829766Z ready.go:303: 2026-11-30 11:30:21.205980024 +0000 UTC m=+179.181816302 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2830231Z ready.go:303: 2026-11-30 11:30:23.199224998 +0000 UTC m=+181.175061276 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2830691Z ready.go:303: 2026-11-30 11:30:25.200920004 +0000 UTC m=+183.176756262 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2831150Z ready.go:303: 2026-11-30 11:30:27.20220375 +0000 UTC m=+185.178040008 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2831613Z ready.go:303: 2026-11-30 11:30:29.200825335 +0000 UTC m=+187.176661583 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2832080Z ready.go:303: 2026-11-30 11:30:31.201501559 +0000 UTC m=+189.177337807 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2832692Z ready.go:303: 2026-11-30 11:30:33.202311613 +0000 UTC m=+191.178147871 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2833156Z ready.go:303: 2026-11-30 11:30:35.200585025 +0000 UTC m=+193.176421273 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2833618Z ready.go:303: 2026-11-30 11:30:37.201026021 +0000 UTC m=+195.176862279 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2834088Z ready.go:303: 2026-11-30 11:30:39.202360312 +0000 UTC m=+197.178196571 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2834537Z ready.go:303: 2026-11-30 11:30:41.199821282 +0000 UTC m=+199.175657530 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2834991Z ready.go:303: 2026-11-30 11:30:43.201326384 +0000 UTC m=+201.177162632 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2835454Z ready.go:303: 2026-11-30 11:30:45.201811916 +0000 UTC m=+203.177648164 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2835928Z ready.go:303: 2026-11-30 11:30:47.200538719 +0000 UTC m=+205.176374967 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2836510Z ready.go:303: 2026-11-30 11:30:49.203090966 +0000 UTC m=+207.178927214 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2836974Z ready.go:303: 2026-11-30 11:30:51.212668385 +0000 UTC m=+209.188504663 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2837432Z ready.go:303: 2026-11-30 11:30:53.200694016 +0000 UTC m=+211.176530264 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2837892Z ready.go:303: 2026-11-30 11:30:55.200692748 +0000 UTC m=+213.176529006 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2838356Z ready.go:303: 2026-11-30 11:30:57.204168551 +0000 UTC m=+215.180004809 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2838828Z ready.go:303: 2026-11-30 11:30:59.199687612 +0000 UTC m=+217.175523870 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2839296Z ready.go:303: 2026-11-30 11:31:01.202036861 +0000 UTC m=+219.177873109 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2839750Z ready.go:303: 2026-11-30 11:31:03.200172959 +0000 UTC m=+221.176009217 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2840324Z ready.go:303: 2026-11-30 11:31:05.201737406 +0000 UTC m=+223.177573654 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2840792Z ready.go:303: 2026-11-30 11:31:07.204153739 +0000 UTC m=+225.179989997 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2841261Z ready.go:303: 2026-11-30 11:31:09.204200287 +0000 UTC m=+227.180036545 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2841724Z ready.go:303: 2026-11-30 11:31:11.199722902 +0000 UTC m=+229.175559160 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2842288Z ready.go:303: 2026-11-30 11:31:13.199309542 +0000 UTC m=+231.175145800 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2842752Z ready.go:303: 2026-11-30 11:31:15.201671984 +0000 UTC m=+233.177508252 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2843218Z ready.go:303: 2026-11-30 11:31:17.200380195 +0000 UTC m=+235.176216453 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2843668Z ready.go:303: 2026-11-30 11:31:19.201712955 +0000 UTC m=+237.177549233 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2844127Z ready.go:303: 2026-11-30 11:31:21.203716746 +0000 UTC m=+239.179552994 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2844577Z ready.go:303: 2026-11-30 11:31:23.200985828 +0000 UTC m=+241.176822076 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2845028Z ready.go:303: 2026-11-30 11:31:25.199648386 +0000 UTC m=+243.175484654 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2845496Z ready.go:303: 2026-11-30 11:31:27.206892828 +0000 UTC m=+245.182729076 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2845955Z ready.go:303: 2026-11-30 11:31:29.276859508 +0000 UTC m=+247.252695756 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2846414Z ready.go:303: 2026-11-30 11:31:31.286669425 +0000 UTC m=+249.262505683 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2846995Z ready.go:303: 2026-11-30 11:31:33.265881944 +0000 UTC m=+251.241718202 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2847452Z ready.go:303: 2026-11-30 11:31:35.200127548 +0000 UTC m=+253.175963796 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2847906Z ready.go:303: 2026-11-30 11:31:37.199467761 +0000 UTC m=+255.175304029 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2848367Z ready.go:303: 2026-11-30 11:31:39.202731289 +0000 UTC m=+257.178567548 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2848827Z ready.go:303: 2026-11-30 11:31:41.201244734 +0000 UTC m=+259.177080992 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2849286Z ready.go:303: 2026-11-30 11:31:43.201248216 +0000 UTC m=+261.177084464 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2849753Z ready.go:303: 2026-11-30 11:31:45.200933035 +0000 UTC m=+263.176769292 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2850209Z ready.go:303: 2026-11-30 11:31:47.200326571 +0000 UTC m=+265.176162829 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2850769Z ready.go:303: 2026-11-30 11:31:49.201201131 +0000 UTC m=+267.177037380 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2851226Z ready.go:303: 2026-11-30 11:31:51.202600681 +0000 UTC m=+269.178436939 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2851684Z ready.go:303: 2026-11-30 11:31:53.20079902 +0000 UTC m=+271.176635278 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2852254Z ready.go:303: 2026-11-30 11:31:55.200421557 +0000 UTC m=+273.176257815 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2852718Z ready.go:303: 2026-11-30 11:31:57.201754967 +0000 UTC m=+275.177591235 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2853180Z ready.go:303: 2026-11-30 11:31:59.199700379 +0000 UTC m=+277.175536637 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2853638Z ready.go:303: 2026-11-30 11:32:01.201919866 +0000 UTC m=+279.177756124 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2854107Z ready.go:303: 2026-11-30 11:32:03.200963431 +0000 UTC m=+281.176799679 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2854572Z ready.go:303: 2026-11-30 11:32:05.201235991 +0000 UTC m=+283.177072239 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2855029Z ready.go:303: 2026-11-30 11:32:07.201513739 +0000 UTC m=+285.177349987 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2855492Z ready.go:303: 2026-11-30 11:32:09.201973782 +0000 UTC m=+287.177810040 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2855959Z ready.go:303: 2026-11-30 11:32:11.199655315 +0000 UTC m=+289.175491573 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2856403Z ready.go:303: 2026-11-30 11:32:13.201665217 +0000 UTC m=+291.177501475 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2856851Z ready.go:303: 2026-11-30 11:32:15.202021891 +0000 UTC m=+293.177858149 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2857424Z ready.go:303: 2026-11-30 11:32:17.204421642 +0000 UTC m=+295.180257900 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2857880Z ready.go:303: 2026-11-30 11:32:19.200128266 +0000 UTC m=+297.175964525 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2858348Z ready.go:303: 2026-11-30 11:32:21.203564464 +0000 UTC m=+299.179400722 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+2026-11-30T11:32:23.2858792Z wait.go:85: 2026-11-30 11:32:23.183406983 +0000 UTC m=+301.159243241 [debug] wait for resources failed after 5m0s: context deadline exceeded
+2026-11-30T11:32:23.2859226Z upgrade.go:487: 2026-11-30 11:32:23.214814089 +0000 UTC m=+301.190650347 [debug] warning: Upgrade "enhclr-v1" failed: context deadline exceeded
+2026-11-30T11:32:23.2859578Z Error: UPGRADE FAILED: context deadline exceeded
+2026-11-30T11:32:23.2859897Z helm.go:92: 2026-11-30 11:32:23.257134389 +0000 UTC m=+301.232970648 [debug] context deadline exceeded
+2026-11-30T11:32:23.2860191Z UPGRADE FAILED
+2026-11-30T11:32:23.2860394Z main.newUpgradeCmd.func2
+2026-11-30T11:32:23.2860629Z 	helm.sh/helm/v3/cmd/helm/upgrade.go:244
+2026-11-30T11:32:23.2860886Z github.com/spf13/cobra.(*Command).execute
+2026-11-30T11:32:23.2861261Z 	github.com/spf13/cobra@v1.10.1/command.go:1015
+2026-11-30T11:32:23.2861520Z github.com/spf13/cobra.(*Command).ExecuteC
+2026-11-30T11:32:23.2861780Z 	github.com/spf13/cobra@v1.10.1/command.go:1148
+2026-11-30T11:32:23.2862041Z github.com/spf13/cobra.(*Command).Execute
+2026-11-30T11:32:23.2872546Z 	github.com/spf13/cobra@v1.10.1/command.go:1071
+2026-11-30T11:32:23.2872775Z main.main
+2026-11-30T11:32:23.2872996Z 	helm.sh/helm/v3/cmd/helm/helm.go:91
+2026-11-30T11:32:23.2873202Z runtime.main
+2026-11-30T11:32:23.2873398Z 	runtime/proc.go:283
+2026-11-30T11:32:23.2873598Z runtime.goexit
+2026-11-30T11:32:23.2873806Z 	runtime/asm_amd64.s:1700
+2026-11-30T11:32:23.2946932Z ##[error]history.go:56: 2026-11-30 11:27:22.396944707 +0000 UTC m=+0.372780955 [debug] getting history for release enhclr-v1
+upgrade.go:164: 2026-11-30 11:27:22.475761748 +0000 UTC m=+0.451597996 [debug] preparing upgrade for enhclr-v1
+upgrade.go:555: 2026-11-30 11:27:22.557864493 +0000 UTC m=+0.533700751 [debug] resetting values to the chart's original version
+upgrade.go:172: 2026-11-30 11:27:22.797662621 +0000 UTC m=+0.773498879 [debug] performing update for enhclr-v1
+upgrade.go:375: 2026-11-30 11:27:22.983657566 +0000 UTC m=+0.959493823 [debug] creating upgraded release for enhclr-v1
+client.go:388: 2026-11-30 11:27:23.050836591 +0000 UTC m=+1.026672849 [debug] checking 3 resources for changes
+client.go:717: 2026-11-30 11:27:23.089963184 +0000 UTC m=+1.065799441 [debug] Replaced "enhclr-v1-config" with kind ConfigMap for kind ConfigMap
+I1130 11:27:23.147824   44280 warnings.go:110] "Warning: unknown field \"spec.template.spec.containers[0].tcpSocket\""
+client.go:717: 2026-11-30 11:27:23.148337451 +0000 UTC m=+1.124173709 [debug] Replaced "enhclr-v1" with kind Deployment for kind Deployment
+client.go:717: 2026-11-30 11:27:23.183187571 +0000 UTC m=+1.159023830 [debug] Replaced "enhclr-v1" with kind HorizontalPodAutoscaler for kind HorizontalPodAutoscaler
+upgrade.go:447: 2026-11-30 11:27:23.183230364 +0000 UTC m=+1.159066622 [debug] waiting for release enhclr-v1 resources (created: 0 updated: 3  deleted: 0)
+wait.go:50: 2026-11-30 11:27:23.183251114 +0000 UTC m=+1.159087372 [debug] beginning wait for 3 resources with timeout of 5m0s
+ready.go:303: 2026-11-30 11:27:25.198471986 +0000 UTC m=+3.174308244 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:27.199442067 +0000 UTC m=+5.175278335 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:29.20919255 +0000 UTC m=+7.185028798 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:31.199119578 +0000 UTC m=+9.174955826 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:33.205780531 +0000 UTC m=+11.181616789 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:35.198453846 +0000 UTC m=+13.174290104 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:37.210031312 +0000 UTC m=+15.185867570 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:39.203794496 +0000 UTC m=+17.179630755 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:41.202309884 +0000 UTC m=+19.178146142 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:43.198820744 +0000 UTC m=+21.174656992 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:45.205385875 +0000 UTC m=+23.181222153 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:47.198831536 +0000 UTC m=+25.174667794 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:49.200855115 +0000 UTC m=+27.176691363 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:51.204449236 +0000 UTC m=+29.180285494 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:53.199849981 +0000 UTC m=+31.175686229 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:55.203119159 +0000 UTC m=+33.178955418 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:57.205317074 +0000 UTC m=+35.181153352 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:27:59.202495348 +0000 UTC m=+37.178331606 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:01.201546718 +0000 UTC m=+39.177382975 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:03.211517341 +0000 UTC m=+41.187353599 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:05.198771885 +0000 UTC m=+43.174608163 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:07.200968589 +0000 UTC m=+45.176804848 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:09.204837652 +0000 UTC m=+47.180673910 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:11.20000143 +0000 UTC m=+49.175837678 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:13.201313117 +0000 UTC m=+51.177149375 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:15.203900542 +0000 UTC m=+53.179736800 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:17.198423349 +0000 UTC m=+55.174259597 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:19.199976342 +0000 UTC m=+57.175812600 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:21.206124049 +0000 UTC m=+59.181960308 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:23.199161645 +0000 UTC m=+61.174997903 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:25.199745993 +0000 UTC m=+63.175582251 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:27.206447656 +0000 UTC m=+65.182283914 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:29.198206591 +0000 UTC m=+67.174042839 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:31.200809978 +0000 UTC m=+69.176646236 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:33.204998917 +0000 UTC m=+71.180835175 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:35.2036728 +0000 UTC m=+73.179509048 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:37.201248829 +0000 UTC m=+75.177085087 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:39.204999262 +0000 UTC m=+77.180835520 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:41.199005432 +0000 UTC m=+79.174841680 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:43.200052554 +0000 UTC m=+81.175888802 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:45.208939461 +0000 UTC m=+83.184775719 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:47.201103095 +0000 UTC m=+85.176939353 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:49.20282813 +0000 UTC m=+87.178664378 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:51.201466145 +0000 UTC m=+89.177302404 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:53.199731902 +0000 UTC m=+91.175568150 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:55.204982254 +0000 UTC m=+93.180818511 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:57.204942163 +0000 UTC m=+95.180778441 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:28:59.203973591 +0000 UTC m=+97.179809859 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:01.204062598 +0000 UTC m=+99.179898846 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:03.201656023 +0000 UTC m=+101.177492282 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:05.200960518 +0000 UTC m=+103.176796776 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:07.203614581 +0000 UTC m=+105.179450829 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:09.202052642 +0000 UTC m=+107.177888890 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:11.200705917 +0000 UTC m=+109.176542176 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:13.202815783 +0000 UTC m=+111.178652031 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:15.203784841 +0000 UTC m=+113.179621099 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:17.200605257 +0000 UTC m=+115.176441505 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:19.203392339 +0000 UTC m=+117.179228587 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:21.201034796 +0000 UTC m=+119.176871054 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:23.200036308 +0000 UTC m=+121.175872565 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:25.271815329 +0000 UTC m=+123.247651587 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:27.29189969 +0000 UTC m=+125.267735948 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:29.269230855 +0000 UTC m=+127.245067103 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:31.201816075 +0000 UTC m=+129.177652333 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:33.201652074 +0000 UTC m=+131.177488322 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:35.200598864 +0000 UTC m=+133.176435141 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:37.205538894 +0000 UTC m=+135.181375152 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:39.20124179 +0000 UTC m=+137.177078048 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:41.202993037 +0000 UTC m=+139.178829285 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:43.202102047 +0000 UTC m=+141.177938305 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:45.200861514 +0000 UTC m=+143.176697772 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:47.201096552 +0000 UTC m=+145.176932800 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:49.202625689 +0000 UTC m=+147.178461948 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:51.202086327 +0000 UTC m=+149.177922575 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:53.200817926 +0000 UTC m=+151.176654174 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:55.199282302 +0000 UTC m=+153.175118560 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:57.201818378 +0000 UTC m=+155.177654637 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:29:59.201877187 +0000 UTC m=+157.177713435 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:01.200571682 +0000 UTC m=+159.176407940 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:03.201973203 +0000 UTC m=+161.177809491 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:05.2000612 +0000 UTC m=+163.175897448 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:07.200252593 +0000 UTC m=+165.176088861 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:09.202671444 +0000 UTC m=+167.178507702 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:11.199708608 +0000 UTC m=+169.175544866 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:13.200645666 +0000 UTC m=+171.176481914 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:15.202441547 +0000 UTC m=+173.178277805 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:17.199042097 +0000 UTC m=+175.174878345 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:19.201492872 +0000 UTC m=+177.177329131 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:21.205980024 +0000 UTC m=+179.181816302 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:23.199224998 +0000 UTC m=+181.175061276 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:25.200920004 +0000 UTC m=+183.176756262 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:27.20220375 +0000 UTC m=+185.178040008 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:29.200825335 +0000 UTC m=+187.176661583 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:31.201501559 +0000 UTC m=+189.177337807 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:33.202311613 +0000 UTC m=+191.178147871 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:35.200585025 +0000 UTC m=+193.176421273 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:37.201026021 +0000 UTC m=+195.176862279 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:39.202360312 +0000 UTC m=+197.178196571 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:41.199821282 +0000 UTC m=+199.175657530 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:43.201326384 +0000 UTC m=+201.177162632 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:45.201811916 +0000 UTC m=+203.177648164 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:47.200538719 +0000 UTC m=+205.176374967 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:49.203090966 +0000 UTC m=+207.178927214 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:51.212668385 +0000 UTC m=+209.188504663 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:53.200694016 +0000 UTC m=+211.176530264 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:55.200692748 +0000 UTC m=+213.176529006 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:57.204168551 +0000 UTC m=+215.180004809 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:30:59.199687612 +0000 UTC m=+217.175523870 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:01.202036861 +0000 UTC m=+219.177873109 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:03.200172959 +0000 UTC m=+221.176009217 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:05.201737406 +0000 UTC m=+223.177573654 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:07.204153739 +0000 UTC m=+225.179989997 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:09.204200287 +0000 UTC m=+227.180036545 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:11.199722902 +0000 UTC m=+229.175559160 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:13.199309542 +0000 UTC m=+231.175145800 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:15.201671984 +0000 UTC m=+233.177508252 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:17.200380195 +0000 UTC m=+235.176216453 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:19.201712955 +0000 UTC m=+237.177549233 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:21.203716746 +0000 UTC m=+239.179552994 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:23.200985828 +0000 UTC m=+241.176822076 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:25.199648386 +0000 UTC m=+243.175484654 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:27.206892828 +0000 UTC m=+245.182729076 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:29.276859508 +0000 UTC m=+247.252695756 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:31.286669425 +0000 UTC m=+249.262505683 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:33.265881944 +0000 UTC m=+251.241718202 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:35.200127548 +0000 UTC m=+253.175963796 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:37.199467761 +0000 UTC m=+255.175304029 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:39.202731289 +0000 UTC m=+257.178567548 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:41.201244734 +0000 UTC m=+259.177080992 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:43.201248216 +0000 UTC m=+261.177084464 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:45.200933035 +0000 UTC m=+263.176769292 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:47.200326571 +0000 UTC m=+265.176162829 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:49.201201131 +0000 UTC m=+267.177037380 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:51.202600681 +0000 UTC m=+269.178436939 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:53.20079902 +0000 UTC m=+271.176635278 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:55.200421557 +0000 UTC m=+273.176257815 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:57.201754967 +0000 UTC m=+275.177591235 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:31:59.199700379 +0000 UTC m=+277.175536637 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:32:01.201919866 +0000 UTC m=+279.177756124 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:32:03.200963431 +0000 UTC m=+281.176799679 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:32:05.201235991 +0000 UTC m=+283.177072239 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:32:07.201513739 +0000 UTC m=+285.177349987 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:32:09.201973782 +0000 UTC m=+287.177810040 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:32:11.199655315 +0000 UTC m=+289.175491573 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:32:13.201665217 +0000 UTC m=+291.177501475 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:32:15.202021891 +0000 UTC m=+293.177858149 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:32:17.204421642 +0000 UTC m=+295.180257900 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:32:19.200128266 +0000 UTC m=+297.175964525 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+ready.go:303: 2026-11-30 11:32:21.203564464 +0000 UTC m=+299.179400722 [debug] Deployment is not ready: ehcleaner/enhclr-v1. 0 out of 2 expected pods are ready
+wait.go:85: 2026-11-30 11:32:23.183406983 +0000 UTC m=+301.159243241 [debug] wait for resources failed after 5m0s: context deadline exceeded
+upgrade.go:487: 2026-11-30 11:32:23.214814089 +0000 UTC m=+301.190650347 [debug] warning: Upgrade "enhclr-v1" failed: context deadline exceeded
+Error: UPGRADE FAILED: context deadline exceeded
+helm.go:92: 2026-11-30 11:32:23.257134389 +0000 UTC m=+301.232970648 [debug] context deadline exceeded
+UPGRADE FAILED
+main.newUpgradeCmd.func2
+	helm.sh/helm/v3/cmd/helm/upgrade.go:244
+github.com/spf13/cobra.(*Command).execute
+	github.com/spf13/cobra@v1.10.1/command.go:1015
+github.com/spf13/cobra.(*Command).ExecuteC
+	github.com/spf13/cobra@v1.10.1/command.go:1148
+github.com/spf13/cobra.(*Command).Execute
+	github.com/spf13/cobra@v1.10.1/command.go:1071
+main.main
+	helm.sh/helm/v3/cmd/helm/helm.go:91
+runtime.main
+	runtime/proc.go:283
+runtime.goexit
+	runtime/asm_amd64.s:1700
+
+2026-11-30T11:32:23.3006721Z ##[section]Finishing: Helm deployment
