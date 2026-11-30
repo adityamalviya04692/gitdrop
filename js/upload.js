@@ -33,6 +33,9 @@
   const textSaveResult = document.getElementById("textSaveResult");
   const liveStatusDot = document.getElementById("liveStatusDot");
   const liveStatusText = document.getElementById("liveStatusText");
+  const livePeersFeed = document.getElementById("livePeersFeed");
+  const yourUserMarker = document.getElementById("yourUserMarker");
+  const yourUserLabel = document.getElementById("yourUserLabel");
 
   const noteInput = document.getElementById("noteInput");
   const queueSummary = document.getElementById("queueSummary");
@@ -50,6 +53,13 @@
   let isSavingText = false;
   let syncDebounceTimer = null;
   let liveSync = null;
+  let latestSlots = [];
+  let myUserNum = 1;
+  let initializedSelfText = false;
+
+  function colorClassForUser(num) {
+    return `user-c${((Math.max(1, num) - 1) % 6) + 1}`;
+  }
 
   function getApiBase() {
     const savedWorker = localStorage.getItem("gitdrop_worker_url") || "";
@@ -90,34 +100,83 @@
     liveStatusDot.className = `live-dot ${state}`;
     if (state === "connected") {
       const timeStr = detail.updatedAt
-        ? ` · synced ${new Date(detail.updatedAt).toLocaleTimeString()}`
+        ? ` · ${new Date(detail.updatedAt).toLocaleTimeString()}`
         : "";
-      const peers = detail.clients ? ` · ${detail.clients} open` : "";
+      const peers = detail.clients ? ` · ${detail.clients} connected` : "";
       liveStatusText.textContent = `Live${peers}${timeStr}`;
     } else if (state === "syncing") {
       liveStatusText.textContent = detail.size
         ? `Receiving ${formatBytes(detail.size)}…`
         : "Syncing…";
     } else if (state === "pushing") {
-      liveStatusText.textContent = "Pushing live…";
+      liveStatusText.textContent = "Syncing…";
     } else if (state === "reconnecting") {
       liveStatusText.textContent = "Reconnecting…";
     } else if (state === "unconfigured") {
       liveStatusText.textContent = "Needs WORKER_URL or local server";
     } else if (state === "error") {
-      liveStatusText.textContent = `Sync error`;
+      liveStatusText.textContent = "Sync error";
     } else {
       liveStatusText.textContent = "Connecting…";
     }
+  }
+
+  function updateYourMarker(num) {
+    myUserNum = num;
+    yourUserMarker.textContent = String(num);
+    yourUserMarker.className = `user-marker ${colorClassForUser(num)}`;
+    yourUserLabel.textContent = `You (User ${num})`;
+  }
+
+  function renderPeerSlots(slots, currentUserNum) {
+    latestSlots = slots || [];
+
+    // Restore own text once on initial load if server already had a slot for our session
+    if (!initializedSelfText && currentUserNum != null) {
+      const mine = latestSlots.find((s) => s.userNum === currentUserNum);
+      if (mine && mine.text && !pasteTextInput.value) {
+        pasteTextInput.value = mine.text;
+      }
+      initializedSelfText = true;
+    }
+
+    const others = latestSlots.filter(
+      (s) => s.userNum !== currentUserNum && s.text && s.text.length > 0
+    );
+
+    livePeersFeed.innerHTML = "";
+    for (const peer of others) {
+      const card = document.createElement("div");
+      card.className = "live-peer-card";
+      const timeStr = peer.updatedAt ? new Date(peer.updatedAt).toLocaleTimeString() : "";
+      card.innerHTML = `
+        <div class="live-peer-head">
+          <div class="live-peer-title">
+            <span class="user-marker ${colorClassForUser(peer.userNum)}">${peer.userNum}</span>
+            <span>User ${peer.userNum}</span>
+            ${peer.typing ? `<span class="typing-pill">typing…</span>` : ""}
+            <span class="file-sub">${formatBytes(peer.size || 0)}${timeStr ? ` · ${escapeHtml(timeStr)}` : ""}</span>
+          </div>
+          <button class="btn btn-secondary btn-sm" type="button" data-copy-peer="${peer.userNum}">Copy [${peer.userNum}]</button>
+        </div>
+        <div class="live-peer-body"></div>
+      `;
+      card.querySelector(".live-peer-body").textContent = peer.text;
+      livePeersFeed.appendChild(card);
+    }
+
+    updateTextControls();
   }
 
   function initLiveSync() {
     const apiBase = getApiBase();
     liveSync = createLiveSync({
       apiBase,
-      onText(incomingText) {
-        pasteTextInput.value = incomingText;
-        updateTextControls();
+      onUserNum(num) {
+        updateYourMarker(num);
+      },
+      onSlotsChange(slots, currentUserNum) {
+        renderPeerSlots(slots, currentUserNum);
       },
       onStatus(state, detail) {
         setLiveBadge(state, detail);
@@ -138,12 +197,20 @@
     }
   }
 
-  function scheduleLivePush(delayMs = 280) {
+  function scheduleLivePush(delayMs = 120) {
     if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
     syncDebounceTimer = setTimeout(() => {
       syncDebounceTimer = null;
       pushLiveTextNow();
     }, delayMs);
+  }
+
+  function getExportText() {
+    if (liveSync) {
+      const combined = liveSync.getCombinedText();
+      if (combined) return combined;
+    }
+    return pasteTextInput.value;
   }
 
   function addFiles(fileList, isScreenshot) {
@@ -242,13 +309,13 @@
     const bytes = new Blob([val]).size;
     const lines = val.length ? val.split("\n").length : 0;
     textCharCount.textContent = val.length
-      ? `${val.length.toLocaleString()} chars · ${lines.toLocaleString()} lines (${formatBytes(bytes)})`
-      : "0 characters · 0 lines";
-    const empty = val.length === 0;
-    copyLiveTextBtn.disabled = empty;
-    downloadLiveTextBtn.disabled = empty;
-    clearTextBtn.disabled = empty || isSavingText;
-    saveTextBtn.disabled = empty || isSavingText;
+      ? `[${myUserNum}] ${val.length.toLocaleString()} chars · ${lines.toLocaleString()} lines (${formatBytes(bytes)})`
+      : `[${myUserNum}] 0 characters · 0 lines`;
+    const hasAnyText = getExportText().length > 0;
+    copyLiveTextBtn.disabled = !hasAnyText;
+    downloadLiveTextBtn.disabled = !hasAnyText;
+    clearTextBtn.disabled = val.length === 0 || isSavingText;
+    saveTextBtn.disabled = !hasAnyText || isSavingText;
   }
 
   function resolveTextFilename() {
@@ -262,7 +329,7 @@
 
   async function savePastedText(autoTriggered = false) {
     if (isSavingText) return;
-    const content = pasteTextInput.value;
+    const content = autoTriggered ? pasteTextInput.value : getExportText();
     if (!content.trim()) return;
 
     const apiBase = getApiBase();
@@ -277,7 +344,7 @@
     const filename = resolveTextFilename();
     const textFile = new File([content], filename, { type: "text/plain;charset=utf-8" });
     if (textFile.size > maxBytes) {
-      showBanner("warn", `Pasted text exceeds the ${cfg.MAX_FILE_SIZE_MB || 25} MB Vault file limit (Live Sync still works!).`);
+      showBanner("warn", `Text exceeds the ${cfg.MAX_FILE_SIZE_MB || 25} MB Vault file limit (Live Sync still works!).`);
       return;
     }
 
@@ -356,7 +423,7 @@
       });
 
       await video.play();
-      await new Promise((resolve) => setTimeout(resolve, 120));
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 120)));
 
       const width = video.videoWidth;
       const height = video.videoHeight;
@@ -381,11 +448,8 @@
       const filename = `${surfaceTag}-capture-${stamp}.png`;
       const capturedFile = new File([blob], filename, { type: "image/png" });
 
-      const previousCount = queuedImages.length;
       addFiles([capturedFile], true);
-      if (queuedImages.length > previousCount) {
-        showBanner("success", `Captured screenshot (${width}×${height}) and added to upload queue.`);
-      }
+      showBanner("success", `Captured screenshot (${width}×${height}) and added to upload queue.`);
     } catch (err) {
       if (err && (err.name === "NotAllowedError" || err.name === "AbortError")) {
         // User cancelled the picker
@@ -554,10 +618,10 @@
   captureTabBtn.addEventListener("click", () => captureScreen("tab", captureTabBtn));
   captureAppBtn.addEventListener("click", () => captureScreen("app", captureAppBtn));
 
-  // Live Cross-Device Text Sync events
+  // Multi-user Live Cross-Device Text Sync events
   pasteTextInput.addEventListener("input", () => {
     updateTextControls();
-    scheduleLivePush(280);
+    scheduleLivePush(120);
   });
 
   pasteTextInput.addEventListener("paste", () => {
@@ -567,18 +631,31 @@
         clearTimeout(syncDebounceTimer);
         syncDebounceTimer = null;
       }
-      // Push instantaneously on paste!
       pushLiveTextNow();
       if (autoSaveTextToggle.checked && pasteTextInput.value.trim()) {
         savePastedText(true);
       }
-    }, 30);
+    }, 20);
+  });
+
+  livePeersFeed.addEventListener("click", async (e) => {
+    const numStr = e.target.getAttribute("data-copy-peer");
+    if (!numStr) return;
+    const peer = latestSlots.find((s) => s.userNum === Number(numStr));
+    if (!peer || !peer.text) return;
+    try {
+      await navigator.clipboard.writeText(peer.text);
+      const orig = e.target.textContent;
+      e.target.textContent = "Copied!";
+      setTimeout(() => (e.target.textContent = orig), 1200);
+    } catch (_) {}
   });
 
   copyLiveTextBtn.addEventListener("click", async () => {
-    if (!pasteTextInput.value) return;
+    const text = getExportText();
+    if (!text) return;
     try {
-      await navigator.clipboard.writeText(pasteTextInput.value);
+      await navigator.clipboard.writeText(text);
       const orig = copyLiveTextBtn.textContent;
       copyLiveTextBtn.textContent = "Copied!";
       setTimeout(() => (copyLiveTextBtn.textContent = orig), 1200);
@@ -589,8 +666,9 @@
   });
 
   downloadLiveTextBtn.addEventListener("click", () => {
-    if (!pasteTextInput.value) return;
-    const blob = new Blob([pasteTextInput.value], { type: "text/plain;charset=utf-8" });
+    const text = getExportText();
+    if (!text) return;
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;

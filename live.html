@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GitDrop Live — Instant Cross-Device Text Sync</title>
+  <title>GitDrop Live — Multi-User Instant Text Sync</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
@@ -28,29 +28,36 @@
   <main class="container">
     <section class="hero" style="display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:12px;">
       <div>
-        <h1>Instant Cross-Device Live Pad</h1>
-        <p>This shared pad is public. Anyone with the link can read or edit it. Text syncs automatically, up to 4 MB per update.</p>
+        <h1>Multi-User Instant Live Pad</h1>
+        <p>Multiple people can type or paste at the same time — each person is marked <strong>1</strong>, <strong>2</strong>, <strong>3</strong>… live with zero refresh.</p>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="btn btn-secondary btn-sm" id="copyBtn" type="button" disabled>Copy All</button>
         <button class="btn btn-secondary btn-sm" id="downloadBtn" type="button" disabled>Download .txt</button>
-        <button class="btn btn-secondary btn-sm" id="clearBtn" type="button" disabled>Clear</button>
+        <button class="btn btn-secondary btn-sm" id="clearBtn" type="button" disabled>Clear Mine</button>
       </div>
     </section>
 
     <div id="liveBanner" class="status-banner"></div>
 
+    <!-- Live Feed of Other Active Users -->
+    <div id="livePeersFeed" class="live-peers-feed"></div>
+
+    <!-- Your Own Numbered Live Box -->
     <section class="card">
       <div class="card-header">
+        <div class="live-peer-title">
+          <span class="user-marker user-c1" id="yourUserMarker">1</span>
+          <span id="yourUserLabel">You (User 1)</span>
+        </div>
         <div class="card-subtitle" id="liveStats">0 characters · 0 lines</div>
-        <div class="card-subtitle" id="liveUpdated">Waiting for live text…</div>
       </div>
 
       <textarea
         id="livePad"
         class="textarea"
-        style="min-height:62vh; font-family:var(--mono); font-size:0.88rem; line-height:1.55;"
-        placeholder="Leave this page open on your second device. Paste any text here or on the Upload page to sync instantaneously…"
+        style="min-height:46vh; font-family:var(--mono); font-size:0.88rem; line-height:1.55;"
+        placeholder="Type or paste any text here… Everyone else sees your text instantaneously under your numbered marker."
       ></textarea>
     </section>
   </main>
@@ -73,15 +80,24 @@
 
       const livePad = document.getElementById("livePad");
       const liveStats = document.getElementById("liveStats");
-      const liveUpdated = document.getElementById("liveUpdated");
       const liveStatusDot = document.getElementById("liveStatusDot");
       const liveStatusText = document.getElementById("liveStatusText");
       const liveBanner = document.getElementById("liveBanner");
+      const livePeersFeed = document.getElementById("livePeersFeed");
+      const yourUserMarker = document.getElementById("yourUserMarker");
+      const yourUserLabel = document.getElementById("yourUserLabel");
       const copyBtn = document.getElementById("copyBtn");
       const downloadBtn = document.getElementById("downloadBtn");
       const clearBtn = document.getElementById("clearBtn");
 
       let debounceTimer = null;
+      let latestSlots = [];
+      let myUserNum = 1;
+      let initializedSelfText = false;
+
+      function colorClassForUser(num) {
+        return `user-c${((Math.max(1, num) - 1) % 6) + 1}`;
+      }
 
       function getApiBase() {
         const saved = localStorage.getItem("gitdrop_worker_url") || "";
@@ -96,6 +112,14 @@
         liveBanner.textContent = text;
       }
 
+      function escapeHtml(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
       function updateStats() {
         const val = livePad.value;
         const bytes = new Blob([val]).size;
@@ -103,24 +127,21 @@
         liveStats.textContent = val.length
           ? `${val.length.toLocaleString()} chars · ${lines.toLocaleString()} lines (${formatBytes(bytes)})`
           : "0 characters · 0 lines";
-        const empty = val.length === 0;
-        copyBtn.disabled = empty;
-        downloadBtn.disabled = empty;
-        clearBtn.disabled = empty;
+        const hasAny = (sync.getCombinedText() || val).length > 0;
+        copyBtn.disabled = !hasAny;
+        downloadBtn.disabled = !hasAny;
+        clearBtn.disabled = val.length === 0;
       }
 
       function setBadge(state, detail = {}) {
         liveStatusDot.className = `live-dot ${state}`;
         if (state === "connected") {
-          const peers = detail.clients ? ` (${detail.clients} open)` : "";
+          const peers = detail.clients ? ` (${detail.clients} connected)` : "";
           liveStatusText.textContent = `Live${peers}`;
-          if (detail.updatedAt) {
-            liveUpdated.textContent = `Last synced: ${new Date(detail.updatedAt).toLocaleTimeString()}`;
-          }
         } else if (state === "syncing") {
           liveStatusText.textContent = detail.size ? `Receiving ${formatBytes(detail.size)}…` : "Syncing…";
         } else if (state === "pushing") {
-          liveStatusText.textContent = "Pushing…";
+          liveStatusText.textContent = "Syncing…";
         } else if (state === "reconnecting") {
           liveStatusText.textContent = "Reconnecting…";
         } else if (state === "unconfigured") {
@@ -133,11 +154,53 @@
         }
       }
 
+      function renderPeers(slots, currentUserNum) {
+        latestSlots = slots || [];
+        if (!initializedSelfText && currentUserNum != null) {
+          const mine = latestSlots.find((s) => s.userNum === currentUserNum);
+          if (mine && mine.text && !livePad.value) {
+            livePad.value = mine.text;
+          }
+          initializedSelfText = true;
+        }
+
+        const others = latestSlots.filter(
+          (s) => s.userNum !== currentUserNum && s.text && s.text.length > 0
+        );
+
+        livePeersFeed.innerHTML = "";
+        for (const peer of others) {
+          const card = document.createElement("div");
+          card.className = "live-peer-card";
+          const timeStr = peer.updatedAt ? new Date(peer.updatedAt).toLocaleTimeString() : "";
+          card.innerHTML = `
+            <div class="live-peer-head">
+              <div class="live-peer-title">
+                <span class="user-marker ${colorClassForUser(peer.userNum)}">${peer.userNum}</span>
+                <span>User ${peer.userNum}</span>
+                ${peer.typing ? `<span class="typing-pill">typing…</span>` : ""}
+                <span class="file-sub">${formatBytes(peer.size || 0)}${timeStr ? ` · ${escapeHtml(timeStr)}` : ""}</span>
+              </div>
+              <button class="btn btn-secondary btn-sm" type="button" data-copy-peer="${peer.userNum}">Copy [${peer.userNum}]</button>
+            </div>
+            <div class="live-peer-body"></div>
+          `;
+          card.querySelector(".live-peer-body").textContent = peer.text;
+          livePeersFeed.appendChild(card);
+        }
+        updateStats();
+      }
+
       const sync = createLiveSync({
         apiBase: getApiBase(),
-        onText(text) {
-          livePad.value = text;
-          updateStats();
+        onUserNum(num) {
+          myUserNum = num;
+          yourUserMarker.textContent = String(num);
+          yourUserMarker.className = `user-marker ${colorClassForUser(num)}`;
+          yourUserLabel.textContent = `You (User ${num})`;
+        },
+        onSlotsChange(slots, currentUserNum) {
+          renderPeers(slots, currentUserNum);
         },
         onStatus(state, detail) {
           setBadge(state, detail);
@@ -160,7 +223,7 @@
         debounceTimer = setTimeout(() => {
           debounceTimer = null;
           pushNow();
-        }, 280);
+        }, 120);
       });
 
       livePad.addEventListener("paste", () => {
@@ -171,13 +234,27 @@
             debounceTimer = null;
           }
           pushNow();
-        }, 30);
+        }, 20);
+      });
+
+      livePeersFeed.addEventListener("click", async (e) => {
+        const numStr = e.target.getAttribute("data-copy-peer");
+        if (!numStr) return;
+        const peer = latestSlots.find((s) => s.userNum === Number(numStr));
+        if (!peer || !peer.text) return;
+        try {
+          await navigator.clipboard.writeText(peer.text);
+          const orig = e.target.textContent;
+          e.target.textContent = "Copied!";
+          setTimeout(() => (e.target.textContent = orig), 1200);
+        } catch (_) {}
       });
 
       copyBtn.addEventListener("click", async () => {
-        if (!livePad.value) return;
+        const text = sync.getCombinedText() || livePad.value;
+        if (!text) return;
         try {
-          await navigator.clipboard.writeText(livePad.value);
+          await navigator.clipboard.writeText(text);
           copyBtn.textContent = "Copied!";
           setTimeout(() => (copyBtn.textContent = "Copy All"), 1200);
         } catch (_) {
@@ -187,8 +264,9 @@
       });
 
       downloadBtn.addEventListener("click", () => {
-        if (!livePad.value) return;
-        const blob = new Blob([livePad.value], { type: "text/plain;charset=utf-8" });
+        const text = sync.getCombinedText() || livePad.value;
+        if (!text) return;
+        const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;

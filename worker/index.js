@@ -1,10 +1,11 @@
 /**
- * GitDrop Cloudflare Worker + LiveClipRoom Durable Object
- * -------------------------------------------------------
+ * GitDrop Cloudflare Worker + Multi-User LiveClipRoom Durable Object
+ * ------------------------------------------------------------------
  * 1. Receives anonymous file uploads from GitHub Pages -> commits to GitHub repo
  * 2. Lists & deletes files in the GitHub repo
- * 3. Real-time cross-device Live Text Sync via WebSockets (LiveClipRoom Durable Object)
- *    supporting arbitrarily large text without refreshing the page.
+ * 3. Multi-user real-time Live Text Sync via WebSockets:
+ *    Each connected device gets a numbered marker (1, 2, 3, ...) and its own
+ *    live slot so multiple people typing simultaneously never overwrite each other.
  */
 
 const INLINE_WS_LIMIT = 512 * 1024; // Send inline up to 512 KB; larger payloads trigger instant raw HTTP fetch
@@ -47,87 +48,127 @@ function encodePath(path) {
 }
 
 /**
- * Durable Object: Real-Time Live Clipboard Room
- * Holds the latest text (of any size, chunked across storage keys) and
- * broadcasts instant updates over WebSockets to all connected devices.
+ * Durable Object: Multi-User Real-Time Live Sync Room
+ * Assigns each connected client a numbered marker (1, 2, 3, ...) and maintains
+ * separate live text slots so simultaneous typers never overwrite each other.
  */
 export class LiveClipRoom {
   constructor(state, env) {
     this.state = state;
     this.env = env;
-    this.sockets = new Set();
-    this.text = "";
-    this.version = 0;
-    this.updatedAt = null;
-    this.senderId = null;
+    this.sockets = new Map(); // ws -> { clientId, userNum }
+    this.clientToUserNum = new Map(); // clientId -> userNum
+    this.slots = new Map(); // userNum -> { userNum, clientId, text, version, updatedAt }
+    this.persistChain = Promise.resolve();
     this.ready = state.blockConcurrencyWhile(() => this.ensureLoaded());
   }
 
   async ensureLoaded() {
-    const meta = await this.state.storage.get("meta");
-    if (meta) {
-      this.version = meta.version || 0;
-      this.updatedAt = meta.updatedAt || null;
-      this.senderId = meta.senderId || null;
-      const chunkCount = meta.chunks || 0;
-      if (chunkCount > 0) {
+    const index = await this.state.storage.get("slots_index");
+    if (Array.isArray(index)) {
+      for (const meta of index) {
         const parts = [];
-        for (let i = 0; i < chunkCount; i++) {
-          const c = await this.state.storage.get(`chunk_${i}`);
+        for (let i = 0; i < (meta.chunks || 0); i++) {
+          const c = await this.state.storage.get(`slot_${meta.userNum}_chunk_${i}`);
           if (typeof c === "string") parts.push(c);
         }
-        this.text = parts.join("");
+        const text = parts.join("");
+        this.slots.set(meta.userNum, {
+          userNum: meta.userNum,
+          clientId: meta.clientId || null,
+          text,
+          version: meta.version || 1,
+          updatedAt: meta.updatedAt || null
+        });
       }
     }
   }
 
-  async persistText(text) {
-    const CHUNK_CHARS = 60000;
-    const prevMeta = (await this.state.storage.get("meta")) || { chunks: 0 };
-    const newChunks = [];
-    for (let i = 0; i < text.length; i += CHUNK_CHARS) {
-      newChunks.push(text.slice(i, i + CHUNK_CHARS));
+  assignUserNum(clientId) {
+    if (clientId && this.clientToUserNum.has(clientId)) {
+      return this.clientToUserNum.get(clientId);
     }
-    const writes = {
-      meta: {
-        version: this.version,
-        updatedAt: this.updatedAt,
-        senderId: this.senderId,
-        chunks: newChunks.length
-      }
+    const activeNums = new Set();
+    for (const info of this.sockets.values()) activeNums.add(info.userNum);
+    for (const [num, slot] of this.slots.entries()) {
+      if (slot.text && slot.text.length > 0) activeNums.add(num);
+    }
+    let candidate = 1;
+    while (activeNums.has(candidate)) candidate++;
+    if (clientId) this.clientToUserNum.set(clientId, candidate);
+    return candidate;
+  }
+
+  serializeSlot(slot) {
+    const size = new TextEncoder().encode(slot.text || "").byteLength;
+    const base = {
+      userNum: slot.userNum,
+      clientId: slot.clientId,
+      version: slot.version,
+      size,
+      updatedAt: slot.updatedAt
     };
+    if (size <= INLINE_WS_LIMIT) {
+      return { ...base, text: slot.text || "", fetchRaw: false };
+    }
+    return { ...base, fetchRaw: true };
+  }
+
+  getAllSerializedSlots() {
+    return Array.from(this.slots.values())
+      .sort((a, b) => a.userNum - b.userNum)
+      .map((s) => this.serializeSlot(s));
+  }
+
+  getCombinedText() {
+    const nonEmpty = Array.from(this.slots.values())
+      .filter((s) => s.text && s.text.length > 0)
+      .sort((a, b) => a.userNum - b.userNum);
+    if (nonEmpty.length === 0) return "";
+    if (nonEmpty.length === 1) return nonEmpty[0].text;
+    return nonEmpty.map((s) => `[${s.userNum}]\n${s.text}`).join("\n\n");
+  }
+
+  async persistSlot(slot) {
+    const CHUNK_CHARS = 60000;
+    const prevIndex = (await this.state.storage.get("slots_index")) || [];
+    const prevMeta = prevIndex.find((m) => m.userNum === slot.userNum);
+    const prevChunks = prevMeta ? prevMeta.chunks || 0 : 0;
+
+    const newChunks = [];
+    for (let i = 0; i < slot.text.length; i += CHUNK_CHARS) {
+      newChunks.push(slot.text.slice(i, i + CHUNK_CHARS));
+    }
+
+    const nextIndex = prevIndex.filter((m) => m.userNum !== slot.userNum);
+    if (slot.text.length > 0) {
+      nextIndex.push({
+        userNum: slot.userNum,
+        clientId: slot.clientId,
+        version: slot.version,
+        updatedAt: slot.updatedAt,
+        chunks: newChunks.length
+      });
+    }
+
+    const writes = { slots_index: nextIndex };
     for (let i = 0; i < newChunks.length; i++) {
-      writes[`chunk_${i}`] = newChunks[i];
+      writes[`slot_${slot.userNum}_chunk_${i}`] = newChunks[i];
     }
     await this.state.storage.put(writes);
 
-    if (prevMeta.chunks > newChunks.length) {
+    if (prevChunks > newChunks.length) {
       const toDelete = [];
-      for (let i = newChunks.length; i < prevMeta.chunks; i++) {
-        toDelete.push(`chunk_${i}`);
+      for (let i = newChunks.length; i < prevChunks; i++) {
+        toDelete.push(`slot_${slot.userNum}_chunk_${i}`);
       }
       if (toDelete.length) await this.state.storage.delete(toDelete);
     }
   }
 
-  buildEvent() {
-    const size = new TextEncoder().encode(this.text).byteLength;
-    const base = {
-      version: this.version,
-      size,
-      updatedAt: this.updatedAt,
-      senderId: this.senderId,
-      clients: this.sockets.size
-    };
-    if (size <= INLINE_WS_LIMIT) {
-      return { ...base, text: this.text, fetchRaw: false };
-    }
-    return { ...base, fetchRaw: true };
-  }
-
   broadcast(payload) {
     const msg = JSON.stringify(payload);
-    for (const ws of this.sockets) {
+    for (const ws of this.sockets.keys()) {
       try {
         ws.send(msg);
       } catch (_) {
@@ -145,29 +186,64 @@ export class LiveClipRoom {
     }
 
     if (url.pathname === "/api/live/ws" && request.headers.get("Upgrade") === "websocket") {
+      const clientId = url.searchParams.get("clientId") || `anon_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      const userNum = this.assignUserNum(clientId);
+
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       server.accept();
-      this.sockets.add(server);
-      server.send(JSON.stringify(this.buildEvent()));
+      this.sockets.set(server, { clientId, userNum });
 
-      server.addEventListener("close", () => this.sockets.delete(server));
-      server.addEventListener("error", () => this.sockets.delete(server));
+      server.send(
+        JSON.stringify({
+          type: "init",
+          yourUserNum: userNum,
+          clients: this.sockets.size,
+          slots: this.getAllSerializedSlots()
+        })
+      );
+
+      this.broadcast({ type: "presence", clients: this.sockets.size });
+
+      server.addEventListener("close", () => {
+        this.sockets.delete(server);
+        this.broadcast({ type: "presence", clients: this.sockets.size });
+      });
+      server.addEventListener("error", () => {
+        this.sockets.delete(server);
+      });
 
       return new Response(null, { status: 101, webSocket: client });
     }
 
     if (url.pathname === "/api/live" && request.method === "GET") {
-      return jsonResponse(this.buildEvent(), 200, this.env);
+      const clientId = url.searchParams.get("clientId") || null;
+      const yourUserNum = clientId ? this.assignUserNum(clientId) : null;
+      return jsonResponse(
+        {
+          yourUserNum,
+          clients: this.sockets.size,
+          slots: this.getAllSerializedSlots()
+        },
+        200,
+        this.env
+      );
     }
 
     if (url.pathname === "/api/live/raw" && request.method === "GET") {
-      return new Response(this.text, {
+      const userParam = url.searchParams.get("user");
+      let text = "";
+      if (userParam) {
+        const slot = this.slots.get(Number(userParam));
+        text = slot ? slot.text : "";
+      } else {
+        text = this.getCombinedText();
+      }
+      return new Response(text, {
         status: 200,
         headers: {
           "Content-Type": "text/plain; charset=utf-8",
           "Cache-Control": "no-store",
-          "X-Live-Version": String(this.version),
           ...corsHeaders(this.env)
         }
       });
@@ -179,30 +255,39 @@ export class LiveClipRoom {
         return jsonResponse({ error: "Live Sync supports up to 4 MB per update." }, 413, this.env);
       }
       const text = new TextDecoder().decode(bytes);
-      const senderId = request.headers.get("X-Client-Id") || null;
-      return this.state.blockConcurrencyWhile(async () => {
-        this.text = text;
-        this.version += 1;
-        this.updatedAt = new Date().toISOString();
-        this.senderId = senderId;
+      const clientId = request.headers.get("X-Client-Id") || `anon_${Date.now()}`;
+      const userNum = this.assignUserNum(clientId);
+      const prev = this.slots.get(userNum);
+      const nextSlot = {
+        userNum,
+        clientId,
+        text,
+        version: (prev ? prev.version : 0) + 1,
+        updatedAt: new Date().toISOString()
+      };
+      this.slots.set(userNum, nextSlot);
 
-        const evt = this.buildEvent();
-        await this.persistText(text);
-        this.broadcast(evt);
-
-
-        return jsonResponse(
-          {
-            ok: true,
-            version: this.version,
-            size: evt.size,
-            updatedAt: this.updatedAt,
-            clients: this.sockets.size
-          },
-          200,
-          this.env
-        );
+      const serialized = this.serializeSlot(nextSlot);
+      this.broadcast({
+        type: "slot",
+        slot: serialized,
+        clients: this.sockets.size
       });
+      this.persistChain = this.persistChain.then(() => this.persistSlot(nextSlot)).catch(() => {});
+      this.state.waitUntil(this.persistChain);
+
+      return jsonResponse(
+        {
+          ok: true,
+          userNum,
+          version: nextSlot.version,
+          size: serialized.size,
+          updatedAt: nextSlot.updatedAt,
+          clients: this.sockets.size
+        },
+        200,
+        this.env
+      );
     }
 
     return jsonResponse({ error: "Not found" }, 404, this.env);

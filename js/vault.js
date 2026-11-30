@@ -5,7 +5,9 @@
   const isLocal =
     location.hostname === "localhost" ||
     location.hostname === "127.0.0.1" ||
-    location.hostname === "";
+    location.hostname === "" ||
+    /^(\d{1,3}\.){3}\d{1,3}$/.test(location.hostname) ||
+    location.hostname.endsWith(".local");
 
   const folderListEl = document.getElementById("folderList");
   const filesTbody = document.getElementById("filesTbody");
@@ -221,13 +223,33 @@
     return btn;
   }
 
+  function getFileTimestamp(file) {
+    if (file.updatedAt) {
+      const n = typeof file.updatedAt === "number" ? file.updatedAt : Date.parse(file.updatedAt);
+      if (Number.isFinite(n)) return n;
+    }
+    // Parse YYYY-MM-DDTHH-MM-SS prefix added on upload (works in GitHub Trees & Worker modes)
+    const m = String(file.name || "").match(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})/);
+    if (m) {
+      const parsed = Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return 0;
+  }
+
   function renderTable() {
     const q = searchInput.value.trim().toLowerCase();
-    const filtered = allFiles.filter((f) => {
-      if (activeFolder !== "__ALL__" && f.folder !== activeFolder) return false;
-      if (q && !f.name.toLowerCase().includes(q) && !f.path.toLowerCase().includes(q)) return false;
-      return true;
-    });
+    const filtered = allFiles
+      .filter((f) => {
+        if (activeFolder !== "__ALL__" && f.folder !== activeFolder) return false;
+        if (q && !f.name.toLowerCase().includes(q) && !f.path.toLowerCase().includes(q)) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const diff = getFileTimestamp(b) - getFileTimestamp(a);
+        if (diff !== 0) return diff;
+        return String(b.name || "").localeCompare(String(a.name || ""));
+      });
 
     filesTbody.innerHTML = "";
     if (filtered.length === 0) {
