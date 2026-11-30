@@ -29,7 +29,7 @@
     <section class="hero" style="display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:12px;">
       <div>
         <h1>Multi-User Instant Live Pad</h1>
-        <p>Multiple people can type or paste at the same time — each person is marked <strong>1</strong>, <strong>2</strong>, <strong>3</strong>… live with zero refresh.</p>
+        <p>Multiple people can type or paste at the same time in one shared space — set your name and it syncs live to every device.</p>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="btn btn-secondary btn-sm" id="copyBtn" type="button" disabled>Copy All</button>
@@ -40,25 +40,44 @@
 
     <div id="liveBanner" class="status-banner"></div>
 
-    <!-- Live Feed of Other Active Users -->
-    <div id="livePeersFeed" class="live-peers-feed"></div>
-
-    <!-- Your Own Numbered Live Box -->
-    <section class="card">
-      <div class="card-header">
-        <div class="live-peer-title">
-          <span class="user-marker user-c1" id="yourUserMarker">1</span>
-          <span id="yourUserLabel">You (User 1)</span>
+    <!-- Single Unified Live Collaborative Pad -->
+    <section class="unified-live-pad">
+      <div class="unified-presence-bar">
+        <div class="presence-pills" id="activeUsersBar">
+          <span class="file-sub">Connecting to live room…</span>
         </div>
         <div class="card-subtitle" id="liveStats">0 characters · 0 lines</div>
       </div>
 
-      <textarea
-        id="livePad"
-        class="textarea"
-        style="min-height:46vh; font-family:var(--mono); font-size:0.88rem; line-height:1.55;"
-        placeholder="Type or paste any text here… Everyone else sees your text instantaneously under your numbered marker."
-      ></textarea>
+      <!-- Other users' live text appears right inside this same space -->
+      <div id="livePeersFeed"></div>
+
+      <!-- Your own live writing row inside the exact same space -->
+      <div class="unified-row unified-row-self">
+        <span class="user-marker user-c1" id="yourUserMarker">…</span>
+        <div class="unified-row-content">
+          <div class="unified-row-meta" style="flex-wrap:wrap;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <strong id="yourUserLabel" style="color:var(--text);">Connecting…</strong>
+              <input
+                type="text"
+                id="yourNameInput"
+                class="input"
+                maxlength="32"
+                style="width:180px; padding:3px 8px; font-size:0.78rem;"
+                placeholder="Set your name (e.g. Aditya)"
+              />
+            </div>
+            <span class="file-sub">Your live area</span>
+          </div>
+          <textarea
+            id="livePad"
+            class="unified-self-textarea"
+            style="min-height:46vh;"
+            placeholder="Type or paste any text here… Other users' live text appears right inside this same writing space with their number &amp; name."
+          ></textarea>
+        </div>
+      </div>
     </section>
   </main>
 
@@ -84,19 +103,28 @@
       const liveStatusText = document.getElementById("liveStatusText");
       const liveBanner = document.getElementById("liveBanner");
       const livePeersFeed = document.getElementById("livePeersFeed");
+      const activeUsersBar = document.getElementById("activeUsersBar");
       const yourUserMarker = document.getElementById("yourUserMarker");
       const yourUserLabel = document.getElementById("yourUserLabel");
+      const yourNameInput = document.getElementById("yourNameInput");
       const copyBtn = document.getElementById("copyBtn");
       const downloadBtn = document.getElementById("downloadBtn");
       const clearBtn = document.getElementById("clearBtn");
 
       let debounceTimer = null;
+      let nameDebounceTimer = null;
       let latestSlots = [];
-      let myUserNum = 1;
+      let latestUserNames = {};
+      let myUserNum = null;
       let initializedSelfText = false;
 
       function colorClassForUser(num) {
-        return `user-c${((Math.max(1, num) - 1) % 6) + 1}`;
+        return `user-c${((Math.max(1, num || 1) - 1) % 6) + 1}`;
+      }
+
+      function displayNameFor(num, namesMap) {
+        const map = namesMap || latestUserNames || {};
+        return map[num] || `User ${num}`;
       }
 
       function getApiBase() {
@@ -124,9 +152,10 @@
         const val = livePad.value;
         const bytes = new Blob([val]).size;
         const lines = val.length ? val.split("\n").length : 0;
+        const tag = myUserNum ? `[${myUserNum}] ` : "";
         liveStats.textContent = val.length
-          ? `${val.length.toLocaleString()} chars · ${lines.toLocaleString()} lines (${formatBytes(bytes)})`
-          : "0 characters · 0 lines";
+          ? `${tag}${val.length.toLocaleString()} chars · ${lines.toLocaleString()} lines (${formatBytes(bytes)})`
+          : `${tag}0 characters · 0 lines`;
         const hasAny = (sync.getCombinedText() || val).length > 0;
         copyBtn.disabled = !hasAny;
         downloadBtn.disabled = !hasAny;
@@ -145,7 +174,9 @@
         } else if (state === "reconnecting") {
           liveStatusText.textContent = "Reconnecting…";
         } else if (state === "unconfigured") {
-          liveStatusText.textContent = "Not Configured";
+          liveStatusText.textContent = "Offline (set WORKER_URL)";
+          yourUserMarker.textContent = "!";
+          yourUserLabel.textContent = "Not connected — set WORKER_URL or run node server.js";
           showBanner("warn", "Set WORKER_URL in js/config.js (or run `node server.js` locally) to enable real-time Live Sync.");
         } else if (state === "error") {
           liveStatusText.textContent = "Sync Error";
@@ -154,8 +185,30 @@
         }
       }
 
-      function renderPeers(slots, currentUserNum) {
+      function renderActiveUsers(activeUsers, currentUserNum, userNames) {
+        if (!activeUsers || activeUsers.length === 0) {
+          activeUsersBar.innerHTML = `<span class="file-sub">Waiting for live connection…</span>`;
+          return;
+        }
+        activeUsersBar.innerHTML = `<span class="file-sub">Online:</span>`;
+        for (const num of activeUsers) {
+          const pill = document.createElement("span");
+          pill.className = "presence-pill";
+          const name = displayNameFor(num, userNames);
+          const text = num === currentUserNum ? `${name} (You)` : name;
+          pill.innerHTML = `<span class="user-marker ${colorClassForUser(num)}" style="min-width:18px;height:18px;font-size:0.7rem;padding:0 5px;">${num}</span><span>${escapeHtml(text)}</span>`;
+          activeUsersBar.appendChild(pill);
+        }
+      }
+
+      function renderPeers(slots, currentUserNum, activeUsers, userNames) {
         latestSlots = slots || [];
+        if (userNames) latestUserNames = userNames;
+        renderActiveUsers(activeUsers, currentUserNum, latestUserNames);
+        if (currentUserNum != null) {
+          yourUserLabel.textContent = `${displayNameFor(currentUserNum, latestUserNames)} (You)`;
+        }
+
         if (!initializedSelfText && currentUserNum != null) {
           const mine = latestSlots.find((s) => s.userNum === currentUserNum);
           if (mine && mine.text && !livePad.value) {
@@ -170,41 +223,64 @@
 
         livePeersFeed.innerHTML = "";
         for (const peer of others) {
-          const card = document.createElement("div");
-          card.className = "live-peer-card";
+          const row = document.createElement("div");
+          row.className = "unified-row";
           const timeStr = peer.updatedAt ? new Date(peer.updatedAt).toLocaleTimeString() : "";
-          card.innerHTML = `
-            <div class="live-peer-head">
-              <div class="live-peer-title">
-                <span class="user-marker ${colorClassForUser(peer.userNum)}">${peer.userNum}</span>
-                <span>User ${peer.userNum}</span>
-                ${peer.typing ? `<span class="typing-pill">typing…</span>` : ""}
-                <span class="file-sub">${formatBytes(peer.size || 0)}${timeStr ? ` · ${escapeHtml(timeStr)}` : ""}</span>
+          const peerName = peer.name || displayNameFor(peer.userNum, latestUserNames);
+          row.innerHTML = `
+            <span class="user-marker ${colorClassForUser(peer.userNum)}">${peer.userNum}</span>
+            <div class="unified-row-content">
+              <div class="unified-row-meta">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <strong style="color:var(--text);">${escapeHtml(peerName)}</strong>
+                  ${peer.typing ? `<span class="typing-pill">typing…</span>` : ""}
+                  <span class="file-sub">${formatBytes(peer.size || 0)}${timeStr ? ` · ${escapeHtml(timeStr)}` : ""}</span>
+                </div>
+                <button class="btn btn-secondary btn-sm" style="padding:2px 8px; font-size:0.74rem;" type="button" data-copy-peer="${peer.userNum}">Copy [${peer.userNum}]</button>
               </div>
-              <button class="btn btn-secondary btn-sm" type="button" data-copy-peer="${peer.userNum}">Copy [${peer.userNum}]</button>
+              <div class="unified-peer-text"></div>
             </div>
-            <div class="live-peer-body"></div>
           `;
-          card.querySelector(".live-peer-body").textContent = peer.text;
-          livePeersFeed.appendChild(card);
+          row.querySelector(".unified-peer-text").textContent = peer.text;
+          livePeersFeed.appendChild(row);
         }
         updateStats();
       }
 
       const sync = createLiveSync({
         apiBase: getApiBase(),
-        onUserNum(num) {
+        onUserNum(num, displayName) {
           myUserNum = num;
           yourUserMarker.textContent = String(num);
           yourUserMarker.className = `user-marker ${colorClassForUser(num)}`;
-          yourUserLabel.textContent = `You (User ${num})`;
+          yourUserLabel.textContent = `${displayName || displayNameFor(num)} (You)`;
+          updateStats();
         },
-        onSlotsChange(slots, currentUserNum) {
-          renderPeers(slots, currentUserNum);
+        onSlotsChange(slots, currentUserNum, activeUsers, userNames) {
+          renderPeers(slots, currentUserNum, activeUsers, userNames);
         },
         onStatus(state, detail) {
           setBadge(state, detail);
         }
+      });
+
+      yourNameInput.value = sync.getSavedName();
+      const syncNameNow = () => sync.setName(yourNameInput.value).catch(() => {});
+      yourNameInput.addEventListener("input", () => {
+        if (nameDebounceTimer) clearTimeout(nameDebounceTimer);
+        nameDebounceTimer = setTimeout(syncNameNow, 300);
+      });
+      yourNameInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          if (nameDebounceTimer) clearTimeout(nameDebounceTimer);
+          syncNameNow();
+          livePad.focus();
+        }
+      });
+      yourNameInput.addEventListener("blur", () => {
+        if (nameDebounceTimer) clearTimeout(nameDebounceTimer);
+        syncNameNow();
       });
 
       async function pushNow() {

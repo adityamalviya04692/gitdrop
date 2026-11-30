@@ -16,7 +16,8 @@ const HOST = process.env.HOST || "0.0.0.0";
 const ROOT = __dirname;
 const UPLOADS_DIR = path.join(ROOT, "uploads");
 const LIVE_FILE = path.join(UPLOADS_DIR, "live", "live-clip.txt");
-const INLINE_SSE_LIMIT = 512 * 1024; // Push text inline up to 512 KB; larger payloads trigger instant raw fetch
+const INLINE_SSE_LIMIT = 512 * 1024;
+const CLIENT_TTL_MS = 30000;
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -35,25 +36,57 @@ const MIME = {
   ".yml": "text/plain; charset=utf-8"
 };
 
-// Multi-user real-time live sync state: each connected device gets a numbered marker (1, 2, 3, ...)
+// Multi-user real-time live sync state
 const clientToUserNum = new Map(); // clientId -> userNum
+const clientLastSeen = new Map(); // clientId -> epoch ms
+const userNames = new Map(); // userNum -> custom display name
 const slots = new Map(); // userNum -> { userNum, clientId, text, version, updatedAt }
 const sseClients = new Map(); // res -> { clientId, userNum }
 
+function sanitizeDisplayName(raw) {
+  return String(raw || "").replace(/[\r\n\t]/g, " ").trim().slice(0, 32);
+}
+
+function getDisplayName(userNum) {
+  return userNames.get(userNum) || `User ${userNum}`;
+}
+
+function getUserNamesObject() {
+  const obj = {};
+  for (const [num, name] of userNames.entries()) {
+    if (name) obj[num] = name;
+  }
+  return obj;
+}
+
+function getActiveUserNums() {
+  const now = Date.now();
+  const active = new Set();
+  for (const info of sseClients.values()) {
+    active.add(info.userNum);
+  }
+  for (const [cid, ts] of clientLastSeen.entries()) {
+    if (now - ts <= CLIENT_TTL_MS && clientToUserNum.has(cid)) {
+      active.add(clientToUserNum.get(cid));
+    } else if (now - ts > CLIENT_TTL_MS * 4) {
+      clientLastSeen.delete(cid);
+    }
+  }
+  return active;
+}
+
 function assignUserNum(clientId) {
+  const now = Date.now();
+  if (clientId) clientLastSeen.set(clientId, now);
   if (clientId && clientToUserNum.has(clientId)) {
     return clientToUserNum.get(clientId);
   }
-  // Find lowest available positive integer not currently used by an active client or non-empty slot
-  const activeNums = new Set();
-  for (const info of sseClients.values()) {
-    activeNums.add(info.userNum);
-  }
+  const taken = getActiveUserNums();
   for (const [num, slot] of slots.entries()) {
-    if (slot.text && slot.text.length > 0) activeNums.add(num);
+    if (slot.text && slot.text.length > 0) taken.add(num);
   }
   let candidate = 1;
-  while (activeNums.has(candidate)) candidate++;
+  while (taken.has(candidate)) candidate++;
   if (clientId) clientToUserNum.set(clientId, candidate);
   return candidate;
 }
@@ -62,6 +95,7 @@ function serializeSlot(slot) {
   const size = Buffer.byteLength(slot.text || "", "utf8");
   const base = {
     userNum: slot.userNum,
+    name: getDisplayName(slot.userNum),
     clientId: slot.clientId,
     version: slot.version,
     size,
@@ -79,13 +113,23 @@ function getAllSerializedSlots() {
     .map(serializeSlot);
 }
 
+function getActiveUsersList() {
+  return Array.from(getActiveUserNums()).sort((a, b) => a - b);
+}
+
 function getCombinedText() {
   const nonEmpty = Array.from(slots.values())
     .filter((s) => s.text && s.text.length > 0)
     .sort((a, b) => a.userNum - b.userNum);
   if (nonEmpty.length === 0) return "";
   if (nonEmpty.length === 1) return nonEmpty[0].text;
-  return nonEmpty.map((s) => `[${s.userNum}]\n${s.text}`).join("\n\n");
+  return nonEmpty
+    .map((s) => {
+      const custom = userNames.get(s.userNum);
+      const header = custom ? `[${s.userNum} · ${custom}]` : `[${s.userNum}]`;
+      return `${header}\n${s.text}`;
+    })
+    .join("\n\n");
 }
 
 function broadcastSSE(eventName, payload) {
@@ -100,7 +144,10 @@ function broadcastSSE(eventName, payload) {
 }
 
 function sendJson(res, status, obj) {
-  res.writeHead(status, { "Content-Type": "application/json" });
+  res.writeHead(status, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store"
+  });
   res.end(JSON.stringify(obj));
 }
 
@@ -160,40 +207,81 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/api/live/stream" && req.method === "GET") {
     const clientId = url.searchParams.get("clientId") || `anon_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const userNum = assignUserNum(clientId);
+    const initName = sanitizeDisplayName(url.searchParams.get("name"));
+    if (initName) userNames.set(userNum, initName);
 
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive"
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no"
     });
+    if (typeof res.flushHeaders === "function") res.flushHeaders();
     res.write(": connected\n\n");
     sseClients.set(res, { clientId, userNum });
 
-    // Send initial assignment + all active user slots to this client
+    const activeUsers = getActiveUsersList();
+    const namesObj = getUserNamesObject();
     res.write(
       `event: init\ndata: ${JSON.stringify({
         yourUserNum: userNum,
-        clients: sseClients.size,
+        clients: activeUsers.length,
+        activeUsers,
+        userNames: namesObj,
         slots: getAllSerializedSlots()
       })}\n\n`
     );
 
-    // Notify everyone of updated connected count
-    broadcastSSE("presence", { clients: sseClients.size });
+    broadcastSSE("presence", { clients: activeUsers.length, activeUsers, userNames: namesObj });
 
     const keepAlive = setInterval(() => {
+      clientLastSeen.set(clientId, Date.now());
       try {
         res.write(": ping\n\n");
       } catch (_) {
         clearInterval(keepAlive);
         sseClients.delete(res);
       }
-    }, 20000);
+    }, 15000);
 
     req.on("close", () => {
       clearInterval(keepAlive);
       sseClients.delete(res);
-      broadcastSSE("presence", { clients: sseClients.size });
+      clientLastSeen.delete(clientId);
+      const remaining = getActiveUsersList();
+      broadcastSSE("presence", { clients: remaining.length, activeUsers: remaining, userNames: getUserNamesObject() });
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/live/name" && req.method === "POST") {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      try {
+        const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+        const clientId = req.headers["x-client-id"] ? String(req.headers["x-client-id"]) : `anon_${Date.now()}`;
+        const userNum = assignUserNum(clientId);
+        const cleanName = sanitizeDisplayName(body.name);
+        if (cleanName) {
+          userNames.set(userNum, cleanName);
+        } else {
+          userNames.delete(userNum);
+        }
+        const activeUsers = getActiveUsersList();
+        const namesObj = getUserNamesObject();
+        broadcastSSE("presence", { clients: activeUsers.length, activeUsers, userNames: namesObj });
+        return sendJson(res, 200, {
+          ok: true,
+          userNum,
+          name: getDisplayName(userNum),
+          userNames: namesObj,
+          activeUsers,
+          clients: activeUsers.length
+        });
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
     });
     return;
   }
@@ -201,9 +289,14 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/api/live" && req.method === "GET") {
     const clientId = url.searchParams.get("clientId") || null;
     const yourUserNum = clientId ? assignUserNum(clientId) : null;
+    const initName = sanitizeDisplayName(url.searchParams.get("name"));
+    if (yourUserNum && initName) userNames.set(yourUserNum, initName);
+    const activeUsers = getActiveUsersList();
     return sendJson(res, 200, {
       yourUserNum,
-      clients: sseClients.size,
+      clients: activeUsers.length,
+      activeUsers,
+      userNames: getUserNamesObject(),
       slots: getAllSerializedSlots()
     });
   }
@@ -242,14 +335,17 @@ const server = http.createServer((req, res) => {
         };
         slots.set(userNum, nextSlot);
 
-        // Persist combined text snapshot asynchronously
         fs.mkdirSync(path.dirname(LIVE_FILE), { recursive: true });
         fs.writeFile(LIVE_FILE, getCombinedText(), "utf8", () => {});
 
         const serialized = serializeSlot(nextSlot);
+        const activeUsers = getActiveUsersList();
+        const namesObj = getUserNamesObject();
         broadcastSSE("slot", {
           slot: serialized,
-          clients: sseClients.size
+          clients: activeUsers.length,
+          activeUsers,
+          userNames: namesObj
         });
 
         return sendJson(res, 200, {
@@ -258,7 +354,9 @@ const server = http.createServer((req, res) => {
           version: nextSlot.version,
           size: serialized.size,
           updatedAt: nextSlot.updatedAt,
-          clients: sseClients.size
+          clients: activeUsers.length,
+          activeUsers,
+          userNames: namesObj
         });
       } catch (err) {
         return sendJson(res, 500, { error: err.message });
