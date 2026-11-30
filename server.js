@@ -292,6 +292,7 @@ const server = http.createServer((req, res) => {
   // Static file serving
   let reqPath = decodeURIComponent(url.pathname);
   if (reqPath === "/") reqPath = "/index.html";
+  if (reqPath === "/live") reqPath = "/live.html";
   const safeAbs = path.normalize(path.join(ROOT, reqPath));
   if (!safeAbs.startsWith(ROOT) || !fs.existsSync(safeAbs) || fs.statSync(safeAbs).isDirectory()) {
     res.writeHead(404, { "Content-Type": "text/plain" });
