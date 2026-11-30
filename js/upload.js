@@ -212,6 +212,10 @@
       onUserNum(num, displayName) {
         updateYourMarker(num, displayName);
       },
+      onSelfText(text) {
+        pasteTextInput.value = text;
+        updateTextControls();
+      },
       onSlotsChange(slots, currentUserNum, activeUsers, userNames) {
         renderPeerSlots(slots, currentUserNum, activeUsers, userNames);
       },
