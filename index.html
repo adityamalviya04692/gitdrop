@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GitDrop — Universal File Uploader</title>
+  <title>GitDrop — Universal File Uploader &amp; Live Sync</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
@@ -15,6 +15,7 @@
       </div>
       <nav class="nav-links">
         <a class="nav-link active" href="index.html">Upload</a>
+        <a class="nav-link" href="live.html">Live Sync</a>
         <a class="nav-link" href="vault.html">File Vault</a>
         <span class="mode-chip" id="modeChip">Detecting mode…</span>
       </nav>
@@ -23,10 +24,10 @@
 
   <main class="container container-narrow">
     <section class="hero">
-      <h1>Drop any file. Stored &amp; sorted automatically.</h1>
+      <h1>Drop any file. Paste &amp; sync text live across devices.</h1>
       <p>
-        Upload any format — YAML, Dockerfile, code, archives, data, docs, or binaries — plus optional
-        codebase screenshots or pasted text snippets. No sign-in or personal details required.
+        Upload any format — YAML, Dockerfile, code, archives, data, docs, or binaries — capture screenshots,
+        or paste text to read it instantaneously on another device without refreshing.
       </p>
     </section>
 
@@ -55,7 +56,6 @@
           <span class="pill">.pdf / .parquet / .csv</span>
           <span class="pill">* any format</span>
         </div>
-        <!-- No `accept` attribute so browsers allow literally any file format -->
         <input type="file" id="fileInput" multiple hidden />
       </div>
 
@@ -85,16 +85,24 @@
       <div id="imageQueue" class="thumb-grid"></div>
     </section>
 
-    <!-- Paste Text -> Auto-Save as .txt File -->
+    <!-- Live Cross-Device Text Sync + Auto-Save as .txt -->
     <section class="card">
       <div class="card-header" style="flex-wrap:wrap;">
         <div>
-          <div class="card-title">3. Paste Text → Auto-Save as Text File</div>
-          <div class="card-subtitle">Copy &amp; paste any notes, logs, configs, or code — saved to the public File Vault. Plain text uses <code>.txt</code> by default</div>
+          <div class="card-title" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span>3. Live Cross-Device Text Sync</span>
+            <span class="live-badge" id="liveStatusBadge">
+              <span class="live-dot" id="liveStatusDot"></span>
+              <span id="liveStatusText">Connecting…</span>
+            </span>
+          </div>
+          <div class="card-subtitle">
+            Text syncs automatically to the public <a href="live.html">Live Sync</a> pad. Anyone with the link can read or edit it. Limit 4 MB per update.
+          </div>
         </div>
-        <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.84rem; color:var(--text-muted); cursor:pointer;">
-          <input type="checkbox" id="autoSaveTextToggle" checked />
-          Auto-save to public Vault on paste
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-muted); cursor:pointer;">
+          <input type="checkbox" id="autoSaveTextToggle" />
+          Also auto-save .txt to Vault on paste
         </label>
       </div>
 
@@ -104,22 +112,24 @@
           id="textFilenameInput"
           class="input"
           style="flex:1; min-width:220px;"
-          placeholder="Optional filename (e.g. notes.txt, deploy.yaml) — defaults to pasted-text-<timestamp>.txt"
+          placeholder="Optional filename when saving to Vault (e.g. notes.txt, deploy.yaml)"
         />
       </div>
 
       <textarea
         id="pasteTextInput"
         class="textarea"
-        style="min-height:130px; font-family:var(--mono); font-size:0.85rem;"
-        placeholder="Paste or type any text here… With 'Auto-save on paste' checked, pasting immediately creates a .txt file and saves it to your storage."
+        style="min-height:180px; font-family:var(--mono); font-size:0.85rem;"
+        placeholder="Paste or type text to share on the public Live Sync pad."
       ></textarea>
 
       <div class="actions-bar">
-        <div class="card-subtitle" id="textCharCount">0 characters</div>
+        <div class="card-subtitle" id="textCharCount">0 characters · 0 lines</div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-secondary btn-sm" id="copyLiveTextBtn" type="button" disabled>Copy All</button>
+          <button class="btn btn-secondary btn-sm" id="downloadLiveTextBtn" type="button" disabled>Download .txt</button>
           <button class="btn btn-secondary btn-sm" id="clearTextBtn" type="button" disabled>Clear</button>
-          <button class="btn btn-primary btn-sm" id="saveTextBtn" type="button" disabled>Save as Text File</button>
+          <button class="btn btn-primary btn-sm" id="saveTextBtn" type="button" disabled>Save to Vault</button>
         </div>
       </div>
 
@@ -154,6 +164,7 @@
 
   <script src="js/config.js"></script>
   <script src="js/classifier.js"></script>
+  <script src="js/live-sync.js"></script>
   <script src="js/upload.js"></script>
 </body>
 </html>

@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GitDrop Live — Instant Cross-Device Text Sync</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">⚡</span>
+        <span>GitDrop Live</span>
+      </div>
+      <nav class="nav-links">
+        <a class="nav-link" href="index.html">Upload</a>
+        <a class="nav-link active" href="live.html">Live Sync</a>
+        <a class="nav-link" href="vault.html">File Vault</a>
+        <span class="live-badge" id="liveStatusBadge">
+          <span class="live-dot" id="liveStatusDot"></span>
+          <span id="liveStatusText">Connecting…</span>
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero" style="display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+      <div>
+        <h1>Instant Cross-Device Live Pad</h1>
+        <p>This shared pad is public. Anyone with the link can read or edit it. Text syncs automatically, up to 4 MB per update.</p>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn btn-secondary btn-sm" id="copyBtn" type="button" disabled>Copy All</button>
+        <button class="btn btn-secondary btn-sm" id="downloadBtn" type="button" disabled>Download .txt</button>
+        <button class="btn btn-secondary btn-sm" id="clearBtn" type="button" disabled>Clear</button>
+      </div>
+    </section>
+
+    <div id="liveBanner" class="status-banner"></div>
+
+    <section class="card">
+      <div class="card-header">
+        <div class="card-subtitle" id="liveStats">0 characters · 0 lines</div>
+        <div class="card-subtitle" id="liveUpdated">Waiting for live text…</div>
+      </div>
+
+      <textarea
+        id="livePad"
+        class="textarea"
+        style="min-height:62vh; font-family:var(--mono); font-size:0.88rem; line-height:1.55;"
+        placeholder="Leave this page open on your second device. Paste any text here or on the Upload page to sync instantaneously…"
+      ></textarea>
+    </section>
+  </main>
+
+  <script src="js/config.js"></script>
+  <script src="js/classifier.js"></script>
+  <script src="js/live-sync.js"></script>
+  <script>
+    (function () {
+      const cfg = window.GITDROP_CONFIG || {};
+      const { formatBytes } = window.GitDropClassifier;
+      const { createLiveSync } = window.GitDropLiveSync;
+
+      const isLocal =
+        location.hostname === "localhost" ||
+        location.hostname === "127.0.0.1" ||
+        location.hostname === "" ||
+        /^(\d{1,3}\.){3}\d{1,3}$/.test(location.hostname) ||
+        location.hostname.endsWith(".local");
+
+      const livePad = document.getElementById("livePad");
+      const liveStats = document.getElementById("liveStats");
+      const liveUpdated = document.getElementById("liveUpdated");
+      const liveStatusDot = document.getElementById("liveStatusDot");
+      const liveStatusText = document.getElementById("liveStatusText");
+      const liveBanner = document.getElementById("liveBanner");
+      const copyBtn = document.getElementById("copyBtn");
+      const downloadBtn = document.getElementById("downloadBtn");
+      const clearBtn = document.getElementById("clearBtn");
+
+      let debounceTimer = null;
+
+      function getApiBase() {
+        const saved = localStorage.getItem("gitdrop_worker_url") || "";
+        const configured = (saved || cfg.WORKER_URL || "").trim().replace(/\/+$/, "");
+        if (configured) return configured;
+        if (isLocal && location.protocol.startsWith("http")) return "";
+        return null;
+      }
+
+      function showBanner(type, text) {
+        liveBanner.className = `status-banner show ${type}`;
+        liveBanner.textContent = text;
+      }
+
+      function updateStats() {
+        const val = livePad.value;
+        const bytes = new Blob([val]).size;
+        const lines = val.length ? val.split("\n").length : 0;
+        liveStats.textContent = val.length
+          ? `${val.length.toLocaleString()} chars · ${lines.toLocaleString()} lines (${formatBytes(bytes)})`
+          : "0 characters · 0 lines";
+        const empty = val.length === 0;
+        copyBtn.disabled = empty;
+        downloadBtn.disabled = empty;
+        clearBtn.disabled = empty;
+      }
+
+      function setBadge(state, detail = {}) {
+        liveStatusDot.className = `live-dot ${state}`;
+        if (state === "connected") {
+          const peers = detail.clients ? ` (${detail.clients} open)` : "";
+          liveStatusText.textContent = `Live${peers}`;
+          if (detail.updatedAt) {
+            liveUpdated.textContent = `Last synced: ${new Date(detail.updatedAt).toLocaleTimeString()}`;
+          }
+        } else if (state === "syncing") {
+          liveStatusText.textContent = detail.size ? `Receiving ${formatBytes(detail.size)}…` : "Syncing…";
+        } else if (state === "pushing") {
+          liveStatusText.textContent = "Pushing…";
+        } else if (state === "reconnecting") {
+          liveStatusText.textContent = "Reconnecting…";
+        } else if (state === "unconfigured") {
+          liveStatusText.textContent = "Not Configured";
+          showBanner("warn", "Set WORKER_URL in js/config.js (or run `node server.js` locally) to enable real-time Live Sync.");
+        } else if (state === "error") {
+          liveStatusText.textContent = "Sync Error";
+        } else {
+          liveStatusText.textContent = "Connecting…";
+        }
+      }
+
+      const sync = createLiveSync({
+        apiBase: getApiBase(),
+        onText(text) {
+          livePad.value = text;
+          updateStats();
+        },
+        onStatus(state, detail) {
+          setBadge(state, detail);
+        }
+      });
+
+      async function pushNow() {
+        setBadge("pushing");
+        try {
+          await sync.push(livePad.value);
+        } catch (err) {
+          setBadge("error");
+          showBanner("error", `Sync failed: ${err.message}`);
+        }
+      }
+
+      livePad.addEventListener("input", () => {
+        updateStats();
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+          debounceTimer = null;
+          pushNow();
+        }, 280);
+      });
+
+      livePad.addEventListener("paste", () => {
+        setTimeout(() => {
+          updateStats();
+          if (debounceTimer) {
+            clearTimeout(debounceTimer);
+            debounceTimer = null;
+          }
+          pushNow();
+        }, 30);
+      });
+
+      copyBtn.addEventListener("click", async () => {
+        if (!livePad.value) return;
+        try {
+          await navigator.clipboard.writeText(livePad.value);
+          copyBtn.textContent = "Copied!";
+          setTimeout(() => (copyBtn.textContent = "Copy All"), 1200);
+        } catch (_) {
+          livePad.select();
+          document.execCommand("copy");
+        }
+      });
+
+      downloadBtn.addEventListener("click", () => {
+        if (!livePad.value) return;
+        const blob = new Blob([livePad.value], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `live-sync-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.txt`;
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+
+      clearBtn.addEventListener("click", () => {
+        livePad.value = "";
+        updateStats();
+        pushNow();
+      });
+
+      updateStats();
+      sync.start();
+    })();
+  </script>
+</body>
+</html>
