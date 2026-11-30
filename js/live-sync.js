@@ -1,19 +1,23 @@
 /**
  * GitDrop Multi-User Real-Time Live Text Sync Client
  * --------------------------------------------------
- * Assigns each open device/tab a unique numbered marker (1, 2, 3, ...),
- * syncs custom display names (e.g. "Aditya") live across all devices, and
- * keeps every user's live text synchronized with zero page refresh.
+ * - Device-scoped clientId (localStorage): multiple tabs on the SAME device share
+ *   one user number & name, while different devices get different user numbers (1, 2, 3...).
+ * - Tab-scoped tabId: keeps multiple tabs on the same device synced together and ensures
+ *   closing one tab only removes the user when the LAST tab on that device closes.
  */
 (function (root) {
-  function getTabClientId() {
-    let id = sessionStorage.getItem("gitdrop_live_client_id");
+  function generateId(prefix) {
+    return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
+  }
+
+  function getDeviceClientId() {
+    let id = localStorage.getItem("gitdrop_live_device_id");
     if (!id) {
-      id =
-        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-          ? crypto.randomUUID()
-          : `client_${Date.now()}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
-      sessionStorage.setItem("gitdrop_live_client_id", id);
+      id = generateId("dev");
+      localStorage.setItem("gitdrop_live_device_id", id);
     }
     return id;
   }
@@ -22,8 +26,9 @@
     return (localStorage.getItem("gitdrop_display_name") || "").trim().slice(0, 32);
   }
 
-  function createLiveSync({ apiBase, onSlotsChange, onUserNum, onStatus }) {
-    const clientId = getTabClientId();
+  function createLiveSync({ apiBase, onSlotsChange, onSelfText, onUserNum, onStatus }) {
+    const clientId = getDeviceClientId();
+    const tabId = generateId("tab");
     const slotsMap = new Map(); // userNum -> { userNum, clientId, text, version, size, updatedAt, typing }
     const typingTimers = new Map();
 
@@ -92,10 +97,11 @@
       const existing = slotsMap.get(rawSlot.userNum);
       if (existing && rawSlot.version <= existing.version) return;
 
-      const isSelf = rawSlot.userNum === myUserNum || rawSlot.clientId === clientId;
+      const isSelfUser = rawSlot.userNum === myUserNum || rawSlot.clientId === clientId;
+      const isSameTab = rawSlot.senderTabId && rawSlot.senderTabId === tabId;
 
       let text = typeof rawSlot.text === "string" ? rawSlot.text : existing ? existing.text : "";
-      if (rawSlot.fetchRaw && !isSelf) {
+      if (rawSlot.fetchRaw && !isSameTab) {
         setStatus("syncing", { size: rawSlot.size, updatedAt: rawSlot.updatedAt });
         try {
           const res = await fetch(`${apiBase}/api/live/raw?user=${encodeURIComponent(rawSlot.userNum)}`, {
@@ -108,24 +114,40 @@
         }
       }
 
+      const finalText = isSameTab && existing ? existing.text : text;
       const nextSlot = {
         userNum: rawSlot.userNum,
         clientId: rawSlot.clientId,
-        text: isSelf && existing ? existing.text : text,
+        text: finalText,
         version: rawSlot.version,
-        size: rawSlot.size || new Blob([text]).size,
+        size: rawSlot.size || new Blob([finalText]).size,
         updatedAt: rawSlot.updatedAt,
         typing: false
       };
 
       slotsMap.set(rawSlot.userNum, nextSlot);
 
-      if (!isInitial && !isSelf) {
+      // If another tab on the SAME device updated our text, mirror it into this tab's editor
+      if (isSelfUser && !isSameTab && !isInitial && typeof onSelfText === "function") {
+        onSelfText(finalText, rawSlot);
+      }
+
+      if (!isInitial && !isSelfUser) {
         markTyping(rawSlot.userNum);
       }
 
       emitSlots();
       setStatus("connected", { updatedAt: rawSlot.updatedAt, size: nextSlot.size });
+    }
+
+    function pruneInactiveSlots(activeList) {
+      if (!Array.isArray(activeList)) return;
+      const activeSet = new Set(activeList);
+      for (const num of Array.from(slotsMap.keys())) {
+        if (num !== myUserNum && !activeSet.has(num)) {
+          slotsMap.delete(num);
+        }
+      }
     }
 
     async function handleInit(payload) {
@@ -134,7 +156,10 @@
         myUserNum = payload.yourUserNum;
         if (typeof onUserNum === "function") onUserNum(myUserNum, getDisplayName(myUserNum));
       }
-      if (Array.isArray(payload.activeUsers)) activeUsers = payload.activeUsers;
+      if (Array.isArray(payload.activeUsers)) {
+        activeUsers = payload.activeUsers;
+        pruneInactiveSlots(activeUsers);
+      }
       if (typeof payload.clients === "number") connectedCount = payload.clients;
       if (Array.isArray(payload.slots)) {
         for (const s of payload.slots) {
@@ -145,10 +170,16 @@
       setStatus("connected");
     }
 
-    function handlePresence(payload) {
+    async function handlePresence(payload) {
       if (payload.userNames) mergeUserNames(payload.userNames);
-      if (Array.isArray(payload.activeUsers)) activeUsers = payload.activeUsers;
+      if (Array.isArray(payload.activeUsers)) {
+        activeUsers = payload.activeUsers;
+        pruneInactiveSlots(activeUsers);
+      }
       if (typeof payload.clients === "number") connectedCount = payload.clients;
+      if (Array.isArray(payload.slots)) {
+        for (const s of payload.slots) await applySlot(s, true);
+      }
       if (myUserNum != null && typeof onUserNum === "function") {
         onUserNum(myUserNum, getDisplayName(myUserNum));
       }
@@ -158,7 +189,7 @@
 
     function buildQuery() {
       const saved = getSavedName();
-      const params = new URLSearchParams({ clientId });
+      const params = new URLSearchParams({ clientId, tabId });
       if (saved) params.set("name", saved);
       return params.toString();
     }
@@ -259,7 +290,10 @@
           myUserNum = data.yourUserNum;
           if (typeof onUserNum === "function") onUserNum(myUserNum, getDisplayName(myUserNum));
         }
-        if (Array.isArray(data.activeUsers)) activeUsers = data.activeUsers;
+        if (Array.isArray(data.activeUsers)) {
+          activeUsers = data.activeUsers;
+          pruneInactiveSlots(activeUsers);
+        }
         if (typeof data.clients === "number") connectedCount = data.clients;
         if (Array.isArray(data.slots)) {
           for (const s of data.slots) await applySlot(s, false);
@@ -301,7 +335,8 @@
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Client-Id": clientId
+          "X-Client-Id": clientId,
+          "X-Tab-Id": tabId
         },
         body: JSON.stringify({ name: clean })
       });
@@ -330,7 +365,8 @@
         method: "POST",
         headers: {
           "Content-Type": "text/plain; charset=utf-8",
-          "X-Client-Id": clientId
+          "X-Client-Id": clientId,
+          "X-Tab-Id": tabId
         },
         body: str
       });
@@ -376,11 +412,24 @@
         .join("\n\n");
     }
 
+    function notifyLeave() {
+      if (apiBase === null) return;
+      try {
+        if (navigator.sendBeacon) {
+          navigator.sendBeacon(
+            `${apiBase}/api/live/leave?clientId=${encodeURIComponent(clientId)}&tabId=${encodeURIComponent(tabId)}`
+          );
+        }
+      } catch (_) {}
+    }
+
     function start() {
       if (apiBase === null) {
         setStatus("unconfigured");
         return;
       }
+      window.addEventListener("pagehide", notifyLeave);
+      window.addEventListener("beforeunload", notifyLeave);
       if (apiBase === "") {
         connectLocalSSE();
       } else {
@@ -390,6 +439,8 @@
 
     function destroy() {
       closed = true;
+      window.removeEventListener("pagehide", notifyLeave);
+      window.removeEventListener("beforeunload", notifyLeave);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       for (const t of typingTimers.values()) clearTimeout(t);
       stopFallbackPolling();
@@ -406,7 +457,8 @@
       getDisplayName,
       getSavedName,
       getUserNum: () => myUserNum,
-      clientId
+      clientId,
+      tabId
     };
   }
 

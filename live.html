@@ -256,6 +256,10 @@
           yourUserLabel.textContent = `${displayName || displayNameFor(num)} (You)`;
           updateStats();
         },
+        onSelfText(text) {
+          livePad.value = text;
+          updateStats();
+        },
         onSlotsChange(slots, currentUserNum, activeUsers, userNames) {
           renderPeers(slots, currentUserNum, activeUsers, userNames);
         },

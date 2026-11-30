@@ -15,7 +15,7 @@ function corsHeaders(env) {
   return {
     "Access-Control-Allow-Origin": env.ALLOWED_ORIGIN || "*",
     "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-Client-Id"
+    "Access-Control-Allow-Headers": "Content-Type, X-Client-Id, X-Tab-Id"
   };
 }
 
@@ -233,6 +233,7 @@ export class LiveClipRoom {
 
     if (url.pathname === "/api/live/ws" && request.headers.get("Upgrade") === "websocket") {
       const clientId = url.searchParams.get("clientId") || `anon_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      const tabId = url.searchParams.get("tabId") || `tab_${Date.now()}_${Math.random().toString(36).slice(2)}`;
       const userNum = this.assignUserNum(clientId);
       const initName = this.sanitizeDisplayName(url.searchParams.get("name"));
       if (initName) {
@@ -243,7 +244,7 @@ export class LiveClipRoom {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       server.accept();
-      this.sockets.set(server, { clientId, userNum });
+      this.sockets.set(server, { clientId, tabId, userNum });
 
       const activeUsers = this.getActiveUsersList();
       const namesObj = this.getUserNamesObject();
@@ -262,13 +263,22 @@ export class LiveClipRoom {
 
       server.addEventListener("close", () => {
         this.sockets.delete(server);
-        this.clientLastSeen.delete(clientId);
+        const stillOnline = Array.from(this.sockets.values()).some((info) => info.userNum === userNum);
+        if (!stillOnline) {
+          this.clientLastSeen.delete(clientId);
+          this.clientToUserNum.delete(clientId);
+          this.slots.delete(userNum);
+          this.userNames.delete(userNum);
+          this.state.waitUntil(this.state.storage.put("user_names", this.getUserNamesObject()));
+          this.state.waitUntil(this.persistSlot({ userNum, clientId, text: "", version: 0, updatedAt: null }));
+        }
         const remaining = this.getActiveUsersList();
         this.broadcast({
           type: "presence",
           clients: remaining.length,
           activeUsers: remaining,
-          userNames: this.getUserNamesObject()
+          userNames: this.getUserNamesObject(),
+          slots: this.getAllSerializedSlots()
         });
       });
       server.addEventListener("error", () => {
@@ -304,6 +314,39 @@ export class LiveClipRoom {
         200,
         this.env
       );
+    }
+
+    if (url.pathname === "/api/live/leave" && request.method === "POST") {
+      const clientId = url.searchParams.get("clientId") || request.headers.get("X-Client-Id") || null;
+      const tabId = url.searchParams.get("tabId") || request.headers.get("X-Tab-Id") || null;
+      if (clientId) {
+        const uNum = this.clientToUserNum.get(clientId);
+        for (const [ws, info] of this.sockets.entries()) {
+          if (info.clientId === clientId && (!tabId || info.tabId === tabId)) {
+            this.sockets.delete(ws);
+          }
+        }
+        const stillOnline = Array.from(this.sockets.values()).some((info) => info.clientId === clientId);
+        if (!stillOnline) {
+          this.clientLastSeen.delete(clientId);
+          this.clientToUserNum.delete(clientId);
+          if (uNum != null) {
+            this.slots.delete(uNum);
+            this.userNames.delete(uNum);
+            this.state.waitUntil(this.state.storage.put("user_names", this.getUserNamesObject()));
+            this.state.waitUntil(this.persistSlot({ userNum: uNum, clientId, text: "", version: 0, updatedAt: null }));
+          }
+        }
+        const remaining = this.getActiveUsersList();
+        this.broadcast({
+          type: "presence",
+          clients: remaining.length,
+          activeUsers: remaining,
+          userNames: this.getUserNamesObject(),
+          slots: this.getAllSerializedSlots()
+        });
+      }
+      return jsonResponse({ ok: true }, 200, this.env);
     }
 
     if (url.pathname === "/api/live" && request.method === "GET") {
@@ -365,7 +408,8 @@ export class LiveClipRoom {
       };
       this.slots.set(userNum, nextSlot);
 
-      const serialized = this.serializeSlot(nextSlot);
+      const senderTabId = request.headers.get("X-Tab-Id") || null;
+      const serialized = { ...this.serializeSlot(nextSlot), senderTabId };
       const activeUsers = this.getActiveUsersList();
       const namesObj = this.getUserNamesObject();
       this.broadcast({

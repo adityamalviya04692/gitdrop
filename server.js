@@ -206,6 +206,7 @@ const server = http.createServer((req, res) => {
   // --- Multi-User Real-Time Live Text Sync Endpoints ---
   if (url.pathname === "/api/live/stream" && req.method === "GET") {
     const clientId = url.searchParams.get("clientId") || `anon_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const tabId = url.searchParams.get("tabId") || `tab_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const userNum = assignUserNum(clientId);
     const initName = sanitizeDisplayName(url.searchParams.get("name"));
     if (initName) userNames.set(userNum, initName);
@@ -218,7 +219,7 @@ const server = http.createServer((req, res) => {
     });
     if (typeof res.flushHeaders === "function") res.flushHeaders();
     res.write(": connected\n\n");
-    sseClients.set(res, { clientId, userNum });
+    sseClients.set(res, { clientId, tabId, userNum });
 
     const activeUsers = getActiveUsersList();
     const namesObj = getUserNamesObject();
@@ -247,9 +248,22 @@ const server = http.createServer((req, res) => {
     req.on("close", () => {
       clearInterval(keepAlive);
       sseClients.delete(res);
-      clientLastSeen.delete(clientId);
+      const stillOnline = Array.from(sseClients.values()).some((info) => info.userNum === userNum);
+      if (!stillOnline) {
+        clientLastSeen.delete(clientId);
+        clientToUserNum.delete(clientId);
+        slots.delete(userNum);
+        userNames.delete(userNum);
+        fs.mkdirSync(path.dirname(LIVE_FILE), { recursive: true });
+        fs.writeFile(LIVE_FILE, getCombinedText(), "utf8", () => {});
+      }
       const remaining = getActiveUsersList();
-      broadcastSSE("presence", { clients: remaining.length, activeUsers: remaining, userNames: getUserNamesObject() });
+      broadcastSSE("presence", {
+        clients: remaining.length,
+        activeUsers: remaining,
+        userNames: getUserNamesObject(),
+        slots: getAllSerializedSlots()
+      });
     });
     return;
   }
@@ -284,6 +298,36 @@ const server = http.createServer((req, res) => {
       }
     });
     return;
+  }
+
+  if (url.pathname === "/api/live/leave" && req.method === "POST") {
+    const clientId = url.searchParams.get("clientId") || (req.headers["x-client-id"] ? String(req.headers["x-client-id"]) : null);
+    const tabId = url.searchParams.get("tabId") || (req.headers["x-tab-id"] ? String(req.headers["x-tab-id"]) : null);
+    if (clientId) {
+      const uNum = clientToUserNum.get(clientId);
+      for (const [r, info] of sseClients.entries()) {
+        if (info.clientId === clientId && (!tabId || info.tabId === tabId)) {
+          sseClients.delete(r);
+        }
+      }
+      const stillOnline = Array.from(sseClients.values()).some((info) => info.clientId === clientId);
+      if (!stillOnline) {
+        clientLastSeen.delete(clientId);
+        clientToUserNum.delete(clientId);
+        if (uNum != null) {
+          slots.delete(uNum);
+          userNames.delete(uNum);
+        }
+      }
+      const remaining = getActiveUsersList();
+      broadcastSSE("presence", {
+        clients: remaining.length,
+        activeUsers: remaining,
+        userNames: getUserNamesObject(),
+        slots: getAllSerializedSlots()
+      });
+    }
+    return sendJson(res, 200, { ok: true });
   }
 
   if (url.pathname === "/api/live" && req.method === "GET") {
@@ -338,7 +382,8 @@ const server = http.createServer((req, res) => {
         fs.mkdirSync(path.dirname(LIVE_FILE), { recursive: true });
         fs.writeFile(LIVE_FILE, getCombinedText(), "utf8", () => {});
 
-        const serialized = serializeSlot(nextSlot);
+        const senderTabId = req.headers["x-tab-id"] ? String(req.headers["x-tab-id"]) : null;
+        const serialized = { ...serializeSlot(nextSlot), senderTabId };
         const activeUsers = getActiveUsersList();
         const namesObj = getUserNamesObject();
         broadcastSSE("slot", {
