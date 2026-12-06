@@ -6,7 +6,7 @@
   <title>GitDrop Live — Multi-User Instant Text Sync</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
-<body>
+<body class="auth-checking">
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
@@ -21,6 +21,7 @@
           <span class="live-dot" id="liveStatusDot"></span>
           <span id="liveStatusText">Connecting…</span>
         </span>
+        <button class="btn btn-secondary btn-sm" id="signOutBtn" type="button" style="display:none;">Sign out</button>
       </nav>
     </div>
   </header>
@@ -82,6 +83,7 @@
   </main>
 
   <script src="js/config.js"></script>
+  <script src="js/auth.js"></script>
   <script src="js/classifier.js"></script>
   <script src="js/live-sync.js"></script>
   <script>
@@ -367,7 +369,11 @@
       });
 
       updateStats();
-      sync.start();
+      (window.GitDropAuth ? window.GitDropAuth.ready() : Promise.resolve({ authenticated: true }))
+        .then((session) => {
+          if (session && session.authenticated === false && getApiBase()) return;
+          sync.start();
+        });
     })();
   </script>
 </body>

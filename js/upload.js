@@ -404,10 +404,11 @@
     updateTextControls();
 
     try {
+      const auth = window.GitDropAuth;
       const contentBase64 = await fileToBase64(textFile);
       const resp = await fetch(`${apiBase}/api/upload`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: auth ? auth.authHeaders({ "Content-Type": "application/json" }) : { "Content-Type": "application/json" },
         body: JSON.stringify({
           filename,
           folder: info.folder,
@@ -419,6 +420,9 @@
         })
       });
 
+      if (auth && auth.handleUnauthorized(resp)) {
+        throw new Error("Session expired. Please sign in again.");
+      }
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
         throw new Error(data.error || `HTTP ${resp.status}`);
@@ -548,10 +552,11 @@
       const { file, isScreenshot } = allItems[i];
       const info = classifyFile(file.name, { isScreenshot });
       try {
+        const auth = window.GitDropAuth;
         const contentBase64 = await fileToBase64(file);
         const resp = await fetch(`${apiBase}/api/upload`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: auth ? auth.authHeaders({ "Content-Type": "application/json" }) : { "Content-Type": "application/json" },
           body: JSON.stringify({
             filename: file.name,
             folder: info.folder,
@@ -563,6 +568,9 @@
           })
         });
 
+        if (auth && auth.handleUnauthorized(resp)) {
+          throw new Error("Session expired. Please sign in again.");
+        }
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
           throw new Error(data.error || `HTTP ${resp.status}`);
@@ -598,7 +606,7 @@
           <div class="result-path">${escapeHtml(detail)}</div>
         </div>
         <div style="display:flex; gap:6px;">
-          ${downloadUrl ? `<a class="btn btn-secondary btn-sm" href="${escapeAttr(downloadUrl)}" target="_blank" rel="noopener">Download</a>` : ""}
+          ${downloadUrl ? `<a class="btn btn-secondary btn-sm" href="${escapeAttr(downloadUrl)}" download="${escapeAttr(filename)}" data-auth-download="1">Download</a>` : ""}
           <a class="btn btn-secondary btn-sm" href="vault.html">Open Vault</a>
         </div>
       `;
@@ -796,11 +804,34 @@
     }
   });
 
+  async function handleAuthorizedDownloadClick(e) {
+    const link = e.target.closest("a[data-auth-download]");
+    if (!link) return;
+    if (new URL(link.href, location.href).origin === location.origin && !link.href.includes("/api/file")) {
+      return;
+    }
+    e.preventDefault();
+    try {
+      if (window.GitDropAuth) {
+        await window.GitDropAuth.downloadAuthorizedUrl(link.href, link.download);
+      }
+    } catch (err) {
+      showBanner("error", `Could not download ${link.download}: ${err.message}`);
+    }
+  }
+
+  textSaveResult.addEventListener("click", handleAuthorizedDownloadClick);
+  uploadResults.addEventListener("click", handleAuthorizedDownloadClick);
+
   clearAllBtn.addEventListener("click", clearQueues);
   uploadBtn.addEventListener("click", uploadAll);
 
   updateModeChip();
   renderQueues();
   updateTextControls();
-  initLiveSync();
+  (window.GitDropAuth ? window.GitDropAuth.ready() : Promise.resolve({ authenticated: true }))
+    .then((session) => {
+      if (session && session.authenticated === false && getApiBase()) return;
+      initLiveSync();
+    });
 })();

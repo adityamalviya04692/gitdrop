@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GitDrop — Sign In</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">🔒</span>
+        <span>GitDrop</span>
+      </div>
+      <nav class="nav-links">
+        <span class="mode-chip" id="loginModeChip">Private Vault</span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container container-narrow auth-shell">
+    <section class="card auth-card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Sign in to GitDrop</div>
+          <div class="card-subtitle">Authenticate once per browser session to access Upload, Live Sync, and your private File Vault.</div>
+        </div>
+      </div>
+
+      <div id="loginBanner" class="status-banner"></div>
+
+      <form id="loginForm" class="auth-form" autocomplete="on">
+        <div class="field">
+          <label for="usernameInput">Username</label>
+          <input class="input" id="usernameInput" name="username" type="text" autocomplete="username" required autofocus />
+        </div>
+
+        <div class="field">
+          <label for="passwordInput">Password</label>
+          <input class="input" id="passwordInput" name="password" type="password" autocomplete="current-password" required />
+        </div>
+
+        <details class="auth-advanced">
+          <summary>Worker Endpoint (advanced)</summary>
+          <div class="field" style="margin-top:8px;">
+            <label for="workerUrlInput">Cloudflare Worker URL</label>
+            <input class="input" id="workerUrlInput" type="url" placeholder="https://gitdrop.<your-subdomain>.workers.dev" />
+          </div>
+        </details>
+
+        <button class="btn btn-primary" id="loginSubmitBtn" type="submit" style="width:100%; justify-content:center;">
+          Sign In
+        </button>
+      </form>
+    </section>
+  </main>
+
+  <script src="js/config.js"></script>
+  <script src="js/auth.js"></script>
+  <script>
+    (function () {
+      const auth = window.GitDropAuth;
+      const params = new URLSearchParams(location.search);
+      const nextPage = auth.sanitizeNextTarget(params.get("next"));
+
+      const loginForm = document.getElementById("loginForm");
+      const usernameInput = document.getElementById("usernameInput");
+      const passwordInput = document.getElementById("passwordInput");
+      const workerUrlInput = document.getElementById("workerUrlInput");
+      const loginSubmitBtn = document.getElementById("loginSubmitBtn");
+      const loginBanner = document.getElementById("loginBanner");
+      const loginModeChip = document.getElementById("loginModeChip");
+
+      function showBanner(type, text) {
+        loginBanner.className = `status-banner show ${type}`;
+        loginBanner.textContent = text;
+      }
+
+      const initialBase = auth.getApiBase();
+      if (initialBase) {
+        workerUrlInput.value = initialBase;
+      } else if (initialBase === "") {
+        loginModeChip.textContent = "Local Mode";
+        location.replace(nextPage);
+        return;
+      }
+
+      if (auth.getToken()) {
+        fetch(`${initialBase}/api/auth/session`, {
+          cache: "no-store",
+          headers: auth.authHeaders()
+        })
+          .then((r) => {
+            if (r.ok) location.replace(nextPage);
+          })
+          .catch(() => {});
+      }
+
+      loginForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        loginBanner.className = "status-banner";
+        loginSubmitBtn.disabled = true;
+        loginSubmitBtn.textContent = "Signing in…";
+        try {
+          await auth.login(usernameInput.value.trim(), passwordInput.value, workerUrlInput.value);
+          location.replace(nextPage);
+        } catch (err) {
+          showBanner("error", err.message || "Sign-in failed.");
+          loginSubmitBtn.disabled = false;
+          loginSubmitBtn.textContent = "Sign In";
+          passwordInput.value = "";
+          passwordInput.focus();
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

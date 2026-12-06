@@ -5,10 +5,16 @@ compatibility_date = "2026-01-01"
 
 [vars]
 GITHUB_OWNER = "adityamalviya04692"
-GITHUB_REPO = "gitdrop"
+GITHUB_REPO = "gitdrop-vault"
 GITHUB_BRANCH = "main"
 UPLOAD_ROOT = "uploads"
 ALLOWED_ORIGIN = "https://adityamalviya04692.github.io"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
 
 [[durable_objects.bindings]]
 name = "LIVE_ROOM"

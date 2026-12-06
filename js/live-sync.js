@@ -104,9 +104,12 @@
       if (rawSlot.fetchRaw && !isSameTab) {
         setStatus("syncing", { size: rawSlot.size, updatedAt: rawSlot.updatedAt });
         try {
+          const auth = root.GitDropAuth;
           const res = await fetch(`${apiBase}/api/live/raw?user=${encodeURIComponent(rawSlot.userNum)}`, {
-            cache: "no-store"
+            cache: "no-store",
+            headers: auth ? auth.authHeaders() : {}
           });
+          if (auth && auth.handleUnauthorized(res)) return;
           if (res.ok) text = await res.text();
         } catch (err) {
           setStatus("error", { message: err.message });
@@ -239,8 +242,12 @@
       if (closed) return;
       setStatus("connecting");
       const wsBase = apiBase.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
+      const token = root.GitDropAuth ? root.GitDropAuth.getToken() : "";
+      const subprotocols = token ? ["gitdrop-auth", `bearer.${token}`] : undefined;
       try {
-        socket = new WebSocket(`${wsBase}/api/live/ws?${buildQuery()}`);
+        socket = subprotocols
+          ? new WebSocket(`${wsBase}/api/live/ws?${buildQuery()}`, subprotocols)
+          : new WebSocket(`${wsBase}/api/live/ws?${buildQuery()}`);
       } catch (_) {
         startFallbackPolling();
         return;
@@ -285,7 +292,12 @@
 
     async function pollOnce() {
       try {
-        const res = await fetch(`${apiBase}/api/live?${buildQuery()}`, { cache: "no-store" });
+        const auth = root.GitDropAuth;
+        const res = await fetch(`${apiBase}/api/live?${buildQuery()}`, {
+          cache: "no-store",
+          headers: auth ? auth.authHeaders() : {}
+        });
+        if (auth && auth.handleUnauthorized(res)) return;
         if (!res.ok) return;
         const data = await res.json();
         if (data.userNames) mergeUserNames(data.userNames);
@@ -334,15 +346,21 @@
         }
         return { ok: true, name: clean };
       }
+      const auth = root.GitDropAuth;
       const res = await fetch(`${apiBase}/api/live/name`, {
         method: "POST",
-        headers: {
+        headers: auth ? auth.authHeaders({
+          "Content-Type": "application/json",
+          "X-Client-Id": clientId,
+          "X-Tab-Id": tabId
+        }) : {
           "Content-Type": "application/json",
           "X-Client-Id": clientId,
           "X-Tab-Id": tabId
         },
         body: JSON.stringify({ name: clean })
       });
+      if (auth && auth.handleUnauthorized(res)) throw new Error("Session expired.");
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       if (data.userNames) mergeUserNames(data.userNames);
@@ -364,15 +382,21 @@
       if (new Blob([str]).size > 4 * 1024 * 1024) {
         throw new Error("Live Sync supports up to 4 MB per update.");
       }
+      const auth = root.GitDropAuth;
       const res = await fetch(`${apiBase}/api/live`, {
         method: "POST",
-        headers: {
+        headers: auth ? auth.authHeaders({
+          "Content-Type": "text/plain; charset=utf-8",
+          "X-Client-Id": clientId,
+          "X-Tab-Id": tabId
+        }) : {
           "Content-Type": "text/plain; charset=utf-8",
           "X-Client-Id": clientId,
           "X-Tab-Id": tabId
         },
         body: str
       });
+      if (auth && auth.handleUnauthorized(res)) throw new Error("Session expired.");
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || `HTTP ${res.status}`);
@@ -421,17 +445,28 @@
       if (apiBase === null) return;
       if (e && e.persisted) return;
       try {
-        if (navigator.sendBeacon) {
-          navigator.sendBeacon(
-            `${apiBase}/api/live/leave?clientId=${encodeURIComponent(clientId)}&tabId=${encodeURIComponent(tabId)}`
-          );
+        const auth = root.GitDropAuth;
+        const leaveUrl = `${apiBase}/api/live/leave?clientId=${encodeURIComponent(clientId)}&tabId=${encodeURIComponent(tabId)}`;
+        if (auth && auth.getToken()) {
+          fetch(leaveUrl, {
+            method: "POST",
+            keepalive: true,
+            headers: auth.authHeaders()
+          }).catch(() => {});
+        } else if (navigator.sendBeacon) {
+          navigator.sendBeacon(leaveUrl);
         }
       } catch (_) {}
     }
 
     function sendHeartbeat() {
       if (apiBase === null || closed) return;
-      fetch(`${apiBase}/api/live/ping?${buildQuery()}`, { method: "POST", keepalive: true }).catch(() => {});
+      const auth = root.GitDropAuth;
+      fetch(`${apiBase}/api/live/ping?${buildQuery()}`, {
+        method: "POST",
+        keepalive: true,
+        headers: auth ? auth.authHeaders() : {}
+      }).catch(() => {});
     }
 
     function handleVisibilityChange() {

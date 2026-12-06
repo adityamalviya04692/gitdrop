@@ -6,7 +6,7 @@
   <title>GitDrop Vault — Browse &amp; Download Uploads</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
-<body>
+<body class="auth-checking">
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
@@ -18,6 +18,7 @@
         <a class="nav-link" href="live">Live Sync</a>
         <a class="nav-link active" href="vault.html">File Vault</a>
         <span class="mode-chip" id="vaultModeChip">Loading…</span>
+        <button class="btn btn-secondary btn-sm" id="signOutBtn" type="button" style="display:none;">Sign out</button>
       </nav>
     </div>
   </header>
@@ -117,6 +118,7 @@
   </div>
 
   <script src="js/config.js"></script>
+  <script src="js/auth.js"></script>
   <script src="js/classifier.js"></script>
   <script src="js/vault.js"></script>
 </body>

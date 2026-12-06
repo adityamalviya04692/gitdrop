@@ -1,32 +1,211 @@
 /**
  * GitDrop Cloudflare Worker + Multi-User LiveClipRoom Durable Object
  * ------------------------------------------------------------------
- * 1. Receives anonymous file uploads from GitHub Pages -> commits to GitHub repo
- * 2. Lists & deletes files in the GitHub repo
- * 3. Multi-user real-time Live Text Sync via WebSockets:
- *    Each connected device gets a numbered marker (1, 2, 3, ...), can set a custom
- *    display name (e.g. "Aditya") synced live across all devices, and has its own
- *    live slot so simultaneous typing never overwrites.
+ * 1. Authenticates dashboard sessions using server-side credentials + HMAC tokens
+ * 2. Receives authenticated uploads -> commits to private GitHub vault repo
+ * 3. Lists, proxies, & deletes files in the private GitHub vault repo
+ * 4. Multi-user real-time Live Text Sync via authenticated WebSockets
  */
 
 const INLINE_WS_LIMIT = 512 * 1024;
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+const MAX_BASE64_LEN = Math.ceil((MAX_UPLOAD_BYTES * 4) / 3) + 16;
+const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+const LOGIN_RATE_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 10;
 
-function corsHeaders(env) {
-  return {
-    "Access-Control-Allow-Origin": env.ALLOWED_ORIGIN || "*",
-    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-Client-Id, X-Tab-Id"
-  };
+const ACTIVE_EXTS = new Set(["html", "htm", "xhtml", "svg", "xml", "js", "mjs"]);
+const SAFE_MIME = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  ico: "image/x-icon",
+  avif: "image/avif",
+  pdf: "application/pdf",
+  txt: "text/plain; charset=utf-8",
+  md: "text/plain; charset=utf-8",
+  json: "application/json; charset=utf-8",
+  yaml: "text/plain; charset=utf-8",
+  yml: "text/plain; charset=utf-8",
+  csv: "text/csv; charset=utf-8"
+};
+
+function isAllowedOriginValue(origin, env) {
+  if (!origin) return true;
+  if (env.ALLOWED_ORIGIN && origin === env.ALLOWED_ORIGIN) return true;
+  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
 }
 
-function jsonResponse(data, status, env) {
+function resolveCorsOrigin(request, env) {
+  const origin = request ? request.headers.get("Origin") : null;
+  if (!origin) return env.ALLOWED_ORIGIN || "";
+  return isAllowedOriginValue(origin, env) ? origin : "";
+}
+
+function corsHeaders(env, request) {
+  const allowOrigin = resolveCorsOrigin(request, env);
+  const headers = {
+    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Id, X-Tab-Id",
+    Vary: "Origin"
+  };
+  if (allowOrigin) {
+    headers["Access-Control-Allow-Origin"] = allowOrigin;
+  }
+  return headers;
+}
+
+function jsonResponse(data, status, env, request) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       "Content-Type": "application/json",
-      ...corsHeaders(env)
+      "Cache-Control": "no-store",
+      ...corsHeaders(env, request)
     }
   });
+}
+
+function toBase64Url(bytes) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(str) {
+  const padded = String(str || "").replace(/-/g, "+").replace(/_/g, "/");
+  const mod = padded.length % 4;
+  const full = mod ? padded + "=".repeat(4 - mod) : padded;
+  const binary = atob(full);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function hexToBytes(hex) {
+  if (!/^[0-9a-f]+$/i.test(hex) || hex.length % 2 !== 0) return null;
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+async function sha256Bytes(str) {
+  const data = new TextEncoder().encode(String(str || ""));
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return new Uint8Array(digest);
+}
+
+async function safeEqualStrings(a, b) {
+  const [ha, hb] = await Promise.all([sha256Bytes(a), sha256Bytes(b)]);
+  return crypto.subtle.timingSafeEqual(ha, hb);
+}
+
+async function verifyPbkdf2Password(password, storedHash) {
+  const parts = String(storedHash || "").split("$");
+  if (parts.length !== 4 || parts[0] !== "pbkdf2_sha256") return false;
+  const iterations = Number(parts[1]);
+  if (!Number.isInteger(iterations) || iterations < 10000 || iterations > 100000) {
+    return false;
+  }
+  const salt = hexToBytes(parts[2]);
+  const expected = hexToBytes(parts[3]);
+  if (!salt || !expected || expected.length !== 32) return false;
+
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(String(password || "")),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
+    key,
+    expected.length * 8
+  );
+  return crypto.subtle.timingSafeEqual(new Uint8Array(bits), expected);
+}
+
+async function importSessionHmacKey(secret) {
+  return crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"]
+  );
+}
+
+async function signSessionToken(username, env) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expSec = nowSec + SESSION_TTL_SECONDS;
+  const payloadBytes = new TextEncoder().encode(
+    JSON.stringify({ u: username, iat: nowSec, exp: expSec })
+  );
+  const payloadB64 = toBase64Url(payloadBytes);
+  const key = await importSessionHmacKey(env.AUTH_SESSION_SECRET);
+  const sigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payloadB64));
+  const sigB64 = toBase64Url(new Uint8Array(sigBuf));
+  return { token: `${payloadB64}.${sigB64}`, expiresAt: expSec * 1000 };
+}
+
+async function verifySessionToken(token, env) {
+  if (!token || !env.AUTH_SESSION_SECRET || !env.AUTH_USERNAME) return null;
+  const parts = String(token).split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  try {
+    const key = await importSessionHmacKey(env.AUTH_SESSION_SECRET);
+    const sigBytes = fromBase64Url(parts[1]);
+    const validSig = await crypto.subtle.verify(
+      "HMAC",
+      key,
+      sigBytes,
+      new TextEncoder().encode(parts[0])
+    );
+    if (!validSig) return null;
+
+    const payload = JSON.parse(new TextDecoder().decode(fromBase64Url(parts[0])));
+    if (!payload || typeof payload.u !== "string" || typeof payload.exp !== "number") {
+      return null;
+    }
+    if (payload.exp <= Math.floor(Date.now() / 1000)) return null;
+    if (!(await safeEqualStrings(payload.u, env.AUTH_USERNAME))) return null;
+    return payload;
+  } catch (_) {
+    return null;
+  }
+}
+
+function extractAuth(request, url, allowQueryFallback = false) {
+  const authHeader = request.headers.get("Authorization") || "";
+  if (authHeader.startsWith("Bearer ")) {
+    return { token: authHeader.slice(7).trim(), wsProtocol: null };
+  }
+  const wsProtoHeader = request.headers.get("Sec-WebSocket-Protocol") || "";
+  if (wsProtoHeader) {
+    const protocols = wsProtoHeader.split(",").map((p) => p.trim()).filter(Boolean);
+    const bearerProto = protocols.find((p) => p.startsWith("bearer."));
+    if (bearerProto) {
+      return {
+        token: bearerProto.slice(7),
+        wsProtocol: protocols.includes("gitdrop-auth") ? "gitdrop-auth" : bearerProto
+      };
+    }
+  }
+  if (allowQueryFallback && url) {
+    const qToken = url.searchParams.get("token");
+    if (qToken) return { token: qToken, wsProtocol: null };
+  }
+  return { token: "", wsProtocol: null };
 }
 
 function sanitizeSegment(str) {
@@ -48,6 +227,33 @@ function encodePath(path) {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
+function isValidUploadPath(targetPath, uploadRoot) {
+  if (!targetPath.startsWith(`${uploadRoot}/`) || targetPath.endsWith("/.gitkeep")) {
+    return false;
+  }
+  const segments = targetPath.split("/");
+  return !segments.some((segment) => !segment || segment === "." || segment === ".." || segment.includes("\\"));
+}
+
+function resolveDownloadHeaders(targetPath) {
+  const filename = targetPath.split("/").pop() || "download";
+  const ext = filename.includes(".") ? filename.split(".").pop().toLowerCase() : "";
+  const isActive = ACTIVE_EXTS.has(ext);
+  const contentType = isActive
+    ? "application/octet-stream"
+    : (SAFE_MIME[ext] || "application/octet-stream");
+  const cleanName = filename.replace(/["\r\n\\]/g, "_");
+  const headers = {
+    "Content-Type": contentType,
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "private, no-store"
+  };
+  if (isActive) {
+    headers["Content-Disposition"] = `attachment; filename="${cleanName}"`;
+  }
+  return headers;
+}
+
 export class LiveClipRoom {
   constructor(state, env) {
     this.state = state;
@@ -57,8 +263,34 @@ export class LiveClipRoom {
     this.clientLastSeen = new Map(); // clientId -> epoch ms
     this.userNames = new Map(); // userNum -> custom display name
     this.slots = new Map(); // userNum -> { userNum, clientId, text, version, updatedAt }
+    this.loginFailures = new Map(); // ip -> { count, resetAt }
     this.persistChain = Promise.resolve();
     this.ready = state.blockConcurrencyWhile(() => this.ensureLoaded());
+  }
+
+  handleRateLimit(url, request) {
+    const now = Date.now();
+    for (const [key, entry] of this.loginFailures.entries()) {
+      if (now >= entry.resetAt) this.loginFailures.delete(key);
+    }
+    const ip = url.searchParams.get("ip") || "unknown";
+    const action = url.searchParams.get("action") || "check";
+    const existing = this.loginFailures.get(ip);
+    const current = existing && now < existing.resetAt
+      ? existing
+      : { count: 0, resetAt: now + LOGIN_RATE_WINDOW_MS };
+
+    if (action === "reset") {
+      this.loginFailures.delete(ip);
+      return jsonResponse({ blocked: false }, 200, this.env, request);
+    }
+    if (action === "fail") {
+      current.count += 1;
+      this.loginFailures.set(ip, current);
+    }
+    const blocked = current.count >= LOGIN_MAX_FAILURES;
+    const retryAfterSec = blocked ? Math.max(1, Math.ceil((current.resetAt - now) / 1000)) : 0;
+    return jsonResponse({ blocked, retryAfterSec }, 200, this.env, request);
   }
 
   sanitizeDisplayName(raw) {
@@ -247,11 +479,16 @@ export class LiveClipRoom {
     await this.ready;
     const url = new URL(request.url);
 
+    if (url.pathname === "/internal/login-limit" && request.method === "POST") {
+      return this.handleRateLimit(url, request);
+    }
+
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders(this.env) });
+      return new Response(null, { status: 204, headers: corsHeaders(this.env, request) });
     }
 
     if (url.pathname === "/api/live/ws" && request.headers.get("Upgrade") === "websocket") {
+      const wsProtocol = request.headers.get("X-GitDrop-Ws-Protocol") || "";
       const clientId = url.searchParams.get("clientId") || `anon_${Date.now()}_${Math.random().toString(36).slice(2)}`;
       const tabId = url.searchParams.get("tabId") || `tab_${Date.now()}_${Math.random().toString(36).slice(2)}`;
       const userNum = this.assignUserNum(clientId);
@@ -299,7 +536,11 @@ export class LiveClipRoom {
         this.sockets.delete(server);
       });
 
-      return new Response(null, { status: 101, webSocket: client });
+      return new Response(null, {
+        status: 101,
+        webSocket: client,
+        headers: wsProtocol ? { "Sec-WebSocket-Protocol": wsProtocol } : undefined
+      });
     }
 
     if (url.pathname === "/api/live/name" && request.method === "POST") {
@@ -326,7 +567,8 @@ export class LiveClipRoom {
           clients: activeUsers.length
         },
         200,
-        this.env
+        this.env,
+        request
       );
     }
 
@@ -340,7 +582,7 @@ export class LiveClipRoom {
           this.state.waitUntil(this.state.storage.put("user_names", this.getUserNamesObject()));
         }
       }
-      return jsonResponse({ ok: true, activeUsers: this.getActiveUsersList() }, 200, this.env);
+      return jsonResponse({ ok: true, activeUsers: this.getActiveUsersList() }, 200, this.env, request);
     }
 
     if (url.pathname === "/api/live/leave" && request.method === "POST") {
@@ -373,7 +615,7 @@ export class LiveClipRoom {
           slots: this.getAllSerializedSlots()
         });
       }
-      return jsonResponse({ ok: true }, 200, this.env);
+      return jsonResponse({ ok: true }, 200, this.env, request);
     }
 
     if (url.pathname === "/api/live" && request.method === "GET") {
@@ -394,7 +636,8 @@ export class LiveClipRoom {
           slots: this.getAllSerializedSlots()
         },
         200,
-        this.env
+        this.env,
+        request
       );
     }
 
@@ -412,7 +655,7 @@ export class LiveClipRoom {
         headers: {
           "Content-Type": "text/plain; charset=utf-8",
           "Cache-Control": "no-store",
-          ...corsHeaders(this.env)
+          ...corsHeaders(this.env, request)
         }
       });
     }
@@ -420,7 +663,7 @@ export class LiveClipRoom {
     if (url.pathname === "/api/live" && request.method === "POST") {
       const bytes = await request.arrayBuffer();
       if (bytes.byteLength > 4 * 1024 * 1024) {
-        return jsonResponse({ error: "Live Sync supports up to 4 MB per update." }, 413, this.env);
+        return jsonResponse({ error: "Live Sync supports up to 4 MB per update." }, 413, this.env, request);
       }
       const text = new TextDecoder().decode(bytes);
       const clientId = request.headers.get("X-Client-Id") || `anon_${Date.now()}`;
@@ -461,22 +704,91 @@ export class LiveClipRoom {
           userNames: namesObj
         },
         200,
-        this.env
+        this.env,
+        request
       );
     }
 
-    return jsonResponse({ error: "Not found" }, 404, this.env);
+    return jsonResponse({ error: "Not found" }, 404, this.env, request);
   }
 }
 
-async function handleUpload(request, env) {
+async function checkLoginRateLimit(env, ip, action) {
+  if (!env.LIVE_ROOM) return { blocked: false, retryAfterSec: 0 };
+  try {
+    const id = env.LIVE_ROOM.idFromName("global-live-pad");
+    const stub = env.LIVE_ROOM.get(id);
+    const res = await stub.fetch(
+      `https://internal/internal/login-limit?action=${encodeURIComponent(action)}&ip=${encodeURIComponent(ip)}`,
+      { method: "POST" }
+    );
+    return await res.json();
+  } catch (_) {
+    return { blocked: false, retryAfterSec: 0 };
+  }
+}
+
+async function handleLogin(request, env) {
+  if (!env.AUTH_USERNAME || !env.AUTH_PASSWORD_HASH || !env.AUTH_SESSION_SECRET) {
+    return jsonResponse({ error: "Worker authentication secrets are not configured." }, 500, env, request);
+  }
+
+  const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+  const rate = await checkLoginRateLimit(env, clientIp, "check");
+  if (rate.blocked) {
+    const res = jsonResponse(
+      { error: `Too many failed sign-in attempts. Try again in ${rate.retryAfterSec}s.` },
+      429,
+      env,
+      request
+    );
+    res.headers.set("Retry-After", String(rate.retryAfterSec || 60));
+    return res;
+  }
+
+  const body = await request.json().catch(() => null);
+  const username = typeof body?.username === "string" ? body.username.trim() : "";
+  const password = typeof body?.password === "string" ? body.password : "";
+  if (!username || !password) {
+    return jsonResponse({ error: "Username and password are required." }, 400, env, request);
+  }
+
+  const [userOk, passOk] = await Promise.all([
+    safeEqualStrings(username, env.AUTH_USERNAME),
+    verifyPbkdf2Password(password, env.AUTH_PASSWORD_HASH)
+  ]);
+
+  if (!userOk || !passOk) {
+    await checkLoginRateLimit(env, clientIp, "fail");
+    return jsonResponse({ error: "Invalid username or password." }, 401, env, request);
+  }
+
+  await checkLoginRateLimit(env, clientIp, "reset");
+  const session = await signSessionToken(env.AUTH_USERNAME, env);
+  return jsonResponse(
+    {
+      ok: true,
+      token: session.token,
+      username: env.AUTH_USERNAME,
+      expiresAt: session.expiresAt
+    },
+    200,
+    env,
+    request
+  );
+}
+
+async function handleUpload(request, env, url) {
   if (!env.GITHUB_TOKEN || !env.GITHUB_OWNER || !env.GITHUB_REPO) {
-    return jsonResponse({ error: "Worker is missing GITHUB_TOKEN, GITHUB_OWNER, or GITHUB_REPO." }, 500, env);
+    return jsonResponse({ error: "Worker is missing GITHUB_TOKEN, GITHUB_OWNER, or GITHUB_REPO." }, 500, env, request);
   }
 
   const body = await request.json().catch(() => null);
   if (!body || !body.filename || !body.contentBase64) {
-    return jsonResponse({ error: "Missing filename or contentBase64." }, 400, env);
+    return jsonResponse({ error: "Missing filename or contentBase64." }, 400, env, request);
+  }
+  if (typeof body.contentBase64 !== "string" || body.contentBase64.length > MAX_BASE64_LEN) {
+    return jsonResponse({ error: "File exceeds the 25 MB upload limit." }, 413, env, request);
   }
 
   const branch = env.GITHUB_BRANCH || "main";
@@ -512,27 +824,29 @@ async function handleUpload(request, env) {
     return jsonResponse(
       { error: ghData.message || `GitHub API error (${ghRes.status})` },
       ghRes.status,
-      env
+      env,
+      request
     );
   }
 
-  const rawUrl = `https://raw.githubusercontent.com/${env.GITHUB_OWNER}/${env.GITHUB_REPO}/${branch}/${encodePath(targetPath)}`;
+  const proxyUrl = `${url.origin}/api/file?path=${encodeURIComponent(targetPath)}`;
   return jsonResponse(
     {
       ok: true,
       path: targetPath,
       folder,
-      downloadUrl: ghData.content?.download_url || rawUrl,
+      downloadUrl: proxyUrl,
       githubUrl: ghData.content?.html_url || `https://github.com/${env.GITHUB_OWNER}/${env.GITHUB_REPO}/blob/${branch}/${encodePath(targetPath)}`
     },
     200,
-    env
+    env,
+    request
   );
 }
 
-async function handleListFiles(env) {
+async function handleListFiles(request, env, url) {
   if (!env.GITHUB_TOKEN || !env.GITHUB_OWNER || !env.GITHUB_REPO) {
-    return jsonResponse({ error: "Worker is missing GitHub configuration." }, 500, env);
+    return jsonResponse({ error: "Worker is missing GitHub configuration." }, 500, env, request);
   }
 
   const branch = env.GITHUB_BRANCH || "main";
@@ -549,7 +863,7 @@ async function handleListFiles(env) {
 
   const data = await ghRes.json().catch(() => ({}));
   if (!ghRes.ok) {
-    return jsonResponse({ error: data.message || `GitHub API error (${ghRes.status})` }, ghRes.status, env);
+    return jsonResponse({ error: data.message || `GitHub API error (${ghRes.status})` }, ghRes.status, env, request);
   }
 
   const prefix = `${uploadRoot}/`;
@@ -566,7 +880,7 @@ async function handleListFiles(env) {
         folder,
         sha: item.sha,
         size: item.size || 0,
-        downloadUrl: `https://raw.githubusercontent.com/${env.GITHUB_OWNER}/${env.GITHUB_REPO}/${branch}/${encodePath(item.path)}`,
+        downloadUrl: `${url.origin}/api/file?path=${encodeURIComponent(item.path)}`,
         githubUrl: `https://github.com/${env.GITHUB_OWNER}/${env.GITHUB_REPO}/blob/${branch}/${encodePath(item.path)}`
       };
     });
@@ -578,13 +892,67 @@ async function handleListFiles(env) {
       files
     },
     200,
-    env
+    env,
+    request
   );
+}
+
+async function handleGetFile(request, env, url) {
+  if (!env.GITHUB_TOKEN || !env.GITHUB_OWNER || !env.GITHUB_REPO) {
+    return jsonResponse({ error: "Worker is missing GitHub configuration." }, 500, env, request);
+  }
+
+  const uploadRoot = env.UPLOAD_ROOT || "uploads";
+  const branch = env.GITHUB_BRANCH || "main";
+  const targetPath = String(url.searchParams.get("path") || "").replace(/^\/+/, "");
+  if (!isValidUploadPath(targetPath, uploadRoot)) {
+    return jsonResponse({ error: "Invalid file path." }, 400, env, request);
+  }
+
+  const repoBase = `https://api.github.com/repos/${encodeURIComponent(env.GITHUB_OWNER)}/${encodeURIComponent(env.GITHUB_REPO)}`;
+  const rawHeaders = {
+    Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+    Accept: "application/vnd.github.raw",
+    "User-Agent": "GitDrop-Worker/1.0"
+  };
+
+  let ghRes = await fetch(`${repoBase}/contents/${encodePath(targetPath)}?ref=${encodeURIComponent(branch)}`, {
+    headers: rawHeaders
+  });
+
+  // Contents API raw returns 403 for blobs >1 MB; resolve the blob SHA via parent directory listing
+  if (ghRes.status === 403) {
+    const parentDir = targetPath.split("/").slice(0, -1).join("/");
+    const dirRes = await fetch(`${repoBase}/contents/${encodePath(parentDir)}?ref=${encodeURIComponent(branch)}`, {
+      headers: {
+        Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "GitDrop-Worker/1.0"
+      }
+    });
+    const dirItems = await dirRes.json().catch(() => null);
+    const match = Array.isArray(dirItems) ? dirItems.find((item) => item.path === targetPath && item.sha) : null;
+    if (match) {
+      ghRes = await fetch(`${repoBase}/git/blobs/${encodeURIComponent(match.sha)}`, { headers: rawHeaders });
+    }
+  }
+
+  if (!ghRes.ok) {
+    return jsonResponse({ error: `Could not read file from GitHub (${ghRes.status}).` }, ghRes.status, env, request);
+  }
+
+  return new Response(ghRes.body, {
+    status: 200,
+    headers: {
+      ...resolveDownloadHeaders(targetPath),
+      ...corsHeaders(env, request)
+    }
+  });
 }
 
 async function handleDeleteFile(request, env) {
   if (!env.GITHUB_TOKEN || !env.GITHUB_OWNER || !env.GITHUB_REPO) {
-    return jsonResponse({ error: "Worker is missing GitHub configuration." }, 500, env);
+    return jsonResponse({ error: "Worker is missing GitHub configuration." }, 500, env, request);
   }
 
   const body = await request.json().catch(() => null);
@@ -592,8 +960,8 @@ async function handleDeleteFile(request, env) {
   const branch = env.GITHUB_BRANCH || "main";
   const targetPath = String(body?.path || "").replace(/^\/+/, "");
 
-  if (!targetPath.startsWith(`${uploadRoot}/`) || targetPath.split("/").some((segment) => !segment || segment === "." || segment === ".." || segment.includes("\\")) || targetPath.endsWith("/.gitkeep")) {
-    return jsonResponse({ error: "Invalid file path." }, 400, env);
+  if (!isValidUploadPath(targetPath, uploadRoot)) {
+    return jsonResponse({ error: "Invalid file path." }, 400, env, request);
   }
 
   const ghUrl = `https://api.github.com/repos/${encodeURIComponent(env.GITHUB_OWNER)}/${encodeURIComponent(env.GITHUB_REPO)}/contents/${encodePath(targetPath)}`;
@@ -609,7 +977,7 @@ async function handleDeleteFile(request, env) {
     const metaRes = await fetch(`${ghUrl}?ref=${encodeURIComponent(branch)}`, { headers });
     const metaData = await metaRes.json().catch(() => ({}));
     if (!metaRes.ok || !metaData.sha) {
-      return jsonResponse({ error: metaData.message || "Could not locate file SHA on GitHub." }, metaRes.ok ? 404 : metaRes.status, env);
+      return jsonResponse({ error: metaData.message || "Could not locate file SHA on GitHub." }, metaRes.ok ? 404 : metaRes.status, env, request);
     }
     sha = metaData.sha;
   }
@@ -627,42 +995,88 @@ async function handleDeleteFile(request, env) {
 
   const delData = await delRes.json().catch(() => ({}));
   if (!delRes.ok) {
-    return jsonResponse({ error: delData.message || `GitHub API error (${delRes.status})` }, delRes.status, env);
+    return jsonResponse({ error: delData.message || `GitHub API error (${delRes.status})` }, delRes.status, env, request);
   }
 
-  return jsonResponse({ ok: true, deleted: targetPath }, 200, env);
+  return jsonResponse({ ok: true, deleted: targetPath }, 200, env, request);
 }
 
 export default {
   async fetch(request, env) {
+    const origin = request.headers.get("Origin");
+    if (origin && !isAllowedOriginValue(origin, env)) {
+      return jsonResponse({ error: "Origin not allowed." }, 403, env, request);
+    }
+
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders(env) });
+      return new Response(null, { status: 204, headers: corsHeaders(env, request) });
     }
 
     const url = new URL(request.url);
 
+    if (url.pathname.startsWith("/internal/")) {
+      return jsonResponse({ error: "Not found" }, 404, env, request);
+    }
+    if (url.pathname === "/health") {
+      return jsonResponse({ status: "ok" }, 200, env, request);
+    }
+    if (url.pathname === "/api/auth/login" && request.method === "POST") {
+      return handleLogin(request, env);
+    }
+    if (url.pathname === "/api/auth/logout" && request.method === "POST") {
+      return jsonResponse({ ok: true }, 200, env, request);
+    }
+
+    const allowQueryFallback =
+      url.pathname === "/api/live/ws" ||
+      url.pathname === "/api/live/leave" ||
+      url.pathname === "/api/file";
+    const { token, wsProtocol } = extractAuth(request, url, allowQueryFallback);
+    const session = await verifySessionToken(token, env);
+    if (!session) {
+      return jsonResponse({ error: "Authentication required." }, 401, env, request);
+    }
+
+    if (url.pathname === "/api/auth/session" && request.method === "GET") {
+      return jsonResponse(
+        { ok: true, authenticated: true, username: session.u, expiresAt: session.exp * 1000 },
+        200,
+        env,
+        request
+      );
+    }
+
     if (url.pathname.startsWith("/api/live")) {
       if (!env.LIVE_ROOM) {
-        return jsonResponse({ error: "LIVE_ROOM Durable Object binding is not configured in wrangler.toml." }, 500, env);
+        return jsonResponse({ error: "LIVE_ROOM Durable Object binding is not configured in wrangler.toml." }, 500, env, request);
       }
       const id = env.LIVE_ROOM.idFromName("global-live-pad");
       const stub = env.LIVE_ROOM.get(id);
+      if (wsProtocol) {
+        const forwarded = new Request(request, {
+          headers: new Headers([
+            ...Array.from(request.headers.entries()),
+            ["X-GitDrop-Ws-Protocol", wsProtocol]
+          ])
+        });
+        return stub.fetch(forwarded);
+      }
       return stub.fetch(request);
     }
 
     if (url.pathname === "/api/upload" && request.method === "POST") {
-      return handleUpload(request, env);
+      return handleUpload(request, env, url);
     }
     if (url.pathname === "/api/files" && request.method === "GET") {
-      return handleListFiles(env);
+      return handleListFiles(request, env, url);
     }
     if (url.pathname === "/api/files" && request.method === "DELETE") {
       return handleDeleteFile(request, env);
     }
-    if (url.pathname === "/health") {
-      return jsonResponse({ status: "ok" }, 200, env);
+    if (url.pathname === "/api/file" && request.method === "GET") {
+      return handleGetFile(request, env, url);
     }
 
-    return jsonResponse({ error: "Not found" }, 404, env);
+    return jsonResponse({ error: "Not found" }, 404, env, request);
   }
 };

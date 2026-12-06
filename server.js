@@ -12,12 +12,19 @@ const os = require("os");
 const { sanitizeFilename } = require("./js/classifier.js");
 
 const PORT = process.env.PORT || 3000;
-const HOST = process.env.HOST || "0.0.0.0";
-const ROOT = __dirname;
+const HOST = process.env.HOST || "127.0.0.1";
+const ROOT = fs.realpathSync(__dirname);
 const UPLOADS_DIR = path.join(ROOT, "uploads");
 const LIVE_FILE = path.join(UPLOADS_DIR, "live", "live-clip.txt");
 const INLINE_SSE_LIMIT = 512 * 1024;
 const CLIENT_TTL_MS = 180000; // 3-minute grace for backgrounded/switched tabs; explicit tab close removes immediately
+const MAX_UPLOAD_BODY_BYTES = 36 * 1024 * 1024;
+const MAX_LIVE_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_JSON_BODY_BYTES = 64 * 1024;
+
+const ALLOWED_STATIC_HTML = new Set(["/index.html", "/vault.html", "/live.html", "/login.html"]);
+const ALLOWED_STATIC_DIRS = ["/css/", "/js/", "/uploads/"];
+const ACTIVE_UPLOAD_EXTS = new Set([".html", ".htm", ".xhtml", ".svg", ".xml", ".js", ".mjs"]);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -184,6 +191,39 @@ function sendJson(res, status, obj) {
   res.end(JSON.stringify(obj));
 }
 
+function readRequestBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    req.on("data", (chunk) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        settled = true;
+        req.destroy();
+        const err = new Error("Payload too large");
+        err.statusCode = 413;
+        reject(err);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (!settled) {
+        settled = true;
+        resolve(Buffer.concat(chunks));
+      }
+    });
+    req.on("error", (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+  });
+}
+
 function walkUploads(dir, relBase = "") {
   if (!fs.existsSync(dir)) return [];
   const out = [];
@@ -234,7 +274,19 @@ function getLanIps() {
 }
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  let url;
+  try {
+    url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+  } catch (_) {
+    return sendJson(res, 400, { error: "Malformed request URL" });
+  }
+
+  if (url.pathname === "/api/auth/session" && req.method === "GET") {
+    return sendJson(res, 200, { ok: true, local: true, authenticated: true, username: "local" });
+  }
+  if (url.pathname === "/health" && req.method === "GET") {
+    return sendJson(res, 200, { status: "ok", local: true });
+  }
 
   // --- Multi-User Real-Time Live Text Sync Endpoints ---
   if (url.pathname === "/api/live/stream" && req.method === "GET") {
@@ -296,11 +348,9 @@ const server = http.createServer((req, res) => {
   }
 
   if (url.pathname === "/api/live/name" && req.method === "POST") {
-    const chunks = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
-      try {
-        const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+    readRequestBody(req, MAX_JSON_BODY_BYTES)
+      .then((buf) => {
+        const body = buf.length ? JSON.parse(buf.toString("utf8")) : {};
         const clientId = req.headers["x-client-id"] ? String(req.headers["x-client-id"]) : `anon_${Date.now()}`;
         const userNum = assignUserNum(clientId);
         const cleanName = sanitizeDisplayName(body.name);
@@ -320,10 +370,8 @@ const server = http.createServer((req, res) => {
           activeUsers,
           clients: activeUsers.length
         });
-      } catch (err) {
-        return sendJson(res, 500, { error: err.message });
-      }
-    });
+      })
+      .catch((err) => sendJson(res, err.statusCode || 400, { error: err.message }));
     return;
   }
 
@@ -401,11 +449,9 @@ const server = http.createServer((req, res) => {
   }
 
   if (url.pathname === "/api/live" && req.method === "POST") {
-    const chunks = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
-      try {
-        const text = Buffer.concat(chunks).toString("utf8");
+    readRequestBody(req, MAX_LIVE_BODY_BYTES)
+      .then((buf) => {
+        const text = buf.toString("utf8");
         const clientId = req.headers["x-client-id"] ? String(req.headers["x-client-id"]) : `anon_${Date.now()}`;
         const userNum = assignUserNum(clientId);
         const prev = slots.get(userNum);
@@ -442,10 +488,8 @@ const server = http.createServer((req, res) => {
           activeUsers,
           userNames: namesObj
         });
-      } catch (err) {
-        return sendJson(res, 500, { error: err.message });
-      }
-    });
+      })
+      .catch((err) => sendJson(res, err.statusCode || 500, { error: err.message }));
     return;
   }
 
@@ -455,11 +499,9 @@ const server = http.createServer((req, res) => {
   }
 
   if (url.pathname === "/api/files" && req.method === "DELETE") {
-    const chunks = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
-      try {
-        const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+    readRequestBody(req, MAX_JSON_BODY_BYTES)
+      .then((buf) => {
+        const body = buf.length ? JSON.parse(buf.toString("utf8")) : {};
         const targetRel = String(body.path || url.searchParams.get("path") || "").replace(/^\/+/, "");
         if (!targetRel.startsWith("uploads/") || targetRel.endsWith("/.gitkeep")) {
           return sendJson(res, 400, { error: "Invalid file path" });
@@ -488,19 +530,15 @@ const server = http.createServer((req, res) => {
         }
 
         return sendJson(res, 200, { ok: true, deleted: targetRel });
-      } catch (err) {
-        return sendJson(res, 500, { error: err.message });
-      }
-    });
+      })
+      .catch((err) => sendJson(res, err.statusCode || 400, { error: err.message }));
     return;
   }
 
   if (url.pathname === "/api/upload" && req.method === "POST") {
-    const chunks = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
-      try {
-        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    readRequestBody(req, MAX_UPLOAD_BODY_BYTES)
+      .then((buf) => {
+        const body = JSON.parse(buf.toString("utf8"));
         if (!body.filename || !body.contentBase64) {
           return sendJson(res, 400, { error: "Missing filename or contentBase64" });
         }
@@ -520,38 +558,73 @@ const server = http.createServer((req, res) => {
           folder,
           downloadUrl: `/${relPath.split("/").map(encodeURIComponent).join("/")}`
         });
-      } catch (err) {
-        return sendJson(res, 500, { error: err.message });
-      }
-    });
+      })
+      .catch((err) => sendJson(res, err.statusCode || 500, { error: err.message }));
     return;
   }
 
-  // Static file serving
-  let reqPath = decodeURIComponent(url.pathname);
+  // Static file serving with strict allowlist and traversal protection
+  let reqPath;
+  try {
+    reqPath = decodeURIComponent(url.pathname);
+  } catch (_) {
+    res.writeHead(400, { "Content-Type": "text/plain" });
+    return res.end("Bad Request");
+  }
   if (reqPath === "/") reqPath = "/index.html";
   if (reqPath === "/live") reqPath = "/live.html";
-  const safeAbs = path.normalize(path.join(ROOT, reqPath));
-  if (!safeAbs.startsWith(ROOT) || !fs.existsSync(safeAbs) || fs.statSync(safeAbs).isDirectory()) {
+
+  const isAllowedPath =
+    ALLOWED_STATIC_HTML.has(reqPath) ||
+    ALLOWED_STATIC_DIRS.some((prefix) => reqPath.startsWith(prefix));
+  const hasDotSegment = reqPath
+    .split("/")
+    .filter(Boolean)
+    .some((seg) => seg === "." || seg === ".." || seg.startsWith("."));
+
+  if (!isAllowedPath || hasDotSegment) {
+    res.writeHead(403, { "Content-Type": "text/plain" });
+    return res.end("Forbidden");
+  }
+
+  const candidateAbs = path.normalize(path.join(ROOT, reqPath));
+  if (!candidateAbs.startsWith(ROOT + path.sep) || !fs.existsSync(candidateAbs)) {
     res.writeHead(404, { "Content-Type": "text/plain" });
     return res.end("Not Found");
   }
+  const safeAbs = fs.realpathSync(candidateAbs);
+  if (!safeAbs.startsWith(ROOT + path.sep) || fs.statSync(safeAbs).isDirectory()) {
+    res.writeHead(403, { "Content-Type": "text/plain" });
+    return res.end("Forbidden");
+  }
 
   const ext = path.extname(safeAbs).toLowerCase();
-  res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
+  const isUploadedAsset = reqPath.startsWith("/uploads/");
+  const headers = {
+    "Content-Type": isUploadedAsset && ACTIVE_UPLOAD_EXTS.has(ext)
+      ? "application/octet-stream"
+      : (MIME[ext] || "application/octet-stream"),
+    "X-Content-Type-Options": "nosniff"
+  };
+  if (isUploadedAsset && ACTIVE_UPLOAD_EXTS.has(ext)) {
+    headers["Content-Disposition"] = `attachment; filename="${path.basename(safeAbs).replace(/["\r\n\\]/g, "_")}"`;
+  }
+  res.writeHead(200, headers);
   fs.createReadStream(safeAbs).pipe(res);
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`GitDrop local server running:`);
+  console.log(`GitDrop local server running (${HOST}:${PORT}):`);
   console.log(`  Upload Portal : http://localhost:${PORT}/`);
   console.log(`  Live Sync Pad : http://localhost:${PORT}/live.html`);
   console.log(`  File Vault    : http://localhost:${PORT}/vault.html`);
-  const ips = getLanIps();
-  if (ips.length) {
-    console.log(`  Other devices on same Wi-Fi:`);
-    for (const ip of ips) {
-      console.log(`    http://${ip}:${PORT}/  (or /live.html)`);
+  if (HOST === "0.0.0.0") {
+    const ips = getLanIps();
+    if (ips.length) {
+      console.log(`  Other devices on same Wi-Fi:`);
+      for (const ip of ips) {
+        console.log(`    http://${ip}:${PORT}/  (or /live.html)`);
+      }
     }
   }
 });

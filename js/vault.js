@@ -41,6 +41,7 @@
   let allFiles = [];
   let activeFolder = "__ALL__";
   let activePreviewPath = null;
+  let activePreviewBlobUrl = null;
 
   function getSettings() {
     return {
@@ -107,10 +108,16 @@
 
     // 2. Worker API mode (works for both public AND private GitHub repos)
     if (s.worker) {
-      vaultModeChip.textContent = "Worker + GitHub";
+      vaultModeChip.textContent = "Worker + Private Vault";
       vaultModeChip.style.color = "#93c5fd";
       try {
-        const res = await fetch(`${s.worker}/api/files`);
+        const auth = window.GitDropAuth;
+        const res = await fetch(`${s.worker}/api/files`, {
+          headers: auth ? auth.authHeaders() : {}
+        });
+        if (auth && auth.handleUnauthorized(res)) {
+          return;
+        }
         if (res.ok) {
           const data = await res.json();
           allFiles = data.files || [];
@@ -122,8 +129,13 @@
           render();
           return;
         }
-      } catch (_) {
-        // Fall through to direct GitHub public API
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Worker returned HTTP ${res.status}`);
+      } catch (err) {
+        showBanner("error", `Could not load private vault files: ${err.message}`);
+        allFiles = [];
+        render();
+        return;
       }
     }
 
@@ -282,18 +294,23 @@
 
   async function downloadFile(event) {
     const link = event.target.closest("a[download]");
-    if (!link || new URL(link.href).origin === location.origin) return;
+    if (!link || !link.href || link.getAttribute("href") === "#") return;
+    if (new URL(link.href, location.href).origin === location.origin && !link.href.includes("/api/file")) return;
 
     event.preventDefault();
     try {
-      const response = await fetch(link.href);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const objectUrl = URL.createObjectURL(await response.blob());
-      const download = document.createElement("a");
-      download.href = objectUrl;
-      download.download = link.download;
-      download.click();
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      if (window.GitDropAuth) {
+        await window.GitDropAuth.downloadAuthorizedUrl(link.href, link.download);
+      } else {
+        const response = await fetch(link.href);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const objectUrl = URL.createObjectURL(await response.blob());
+        const download = document.createElement("a");
+        download.href = objectUrl;
+        download.download = link.download;
+        download.click();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      }
     } catch (error) {
       showBanner("error", `Could not download ${link.download}: ${error.message}`);
     }
@@ -322,11 +339,15 @@
     }
 
     try {
+      const auth = window.GitDropAuth;
       const res = await fetch(endpoint, {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
+        headers: auth ? auth.authHeaders({ "Content-Type": "application/json" }) : { "Content-Type": "application/json" },
         body: JSON.stringify({ path: file.path, sha: file.sha })
       });
+      if (auth && auth.handleUnauthorized(res)) {
+        throw new Error("Session expired. Please sign in again.");
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || `HTTP ${res.status}`);
@@ -363,9 +384,28 @@
 
     const ext = (file.name.split(".").pop() || "").toLowerCase();
     const imageExts = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"];
+    const auth = window.GitDropAuth;
 
     if (imageExts.includes(ext)) {
-      previewBody.innerHTML = `<img class="preview-img" src="${escapeAttr(file.downloadUrl)}" alt="${escapeAttr(file.name)}" />`;
+      if (ext === "svg") {
+        previewBody.innerHTML = `<div class="empty-state">SVG preview blocked for safety. Click Download to view locally.</div>`;
+        return;
+      }
+      try {
+        const res = await fetch(file.downloadUrl, { headers: auth ? auth.authHeaders() : {} });
+        if (auth && auth.handleUnauthorized(res)) return;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (activePreviewBlobUrl) URL.revokeObjectURL(activePreviewBlobUrl);
+        activePreviewBlobUrl = URL.createObjectURL(await res.blob());
+        const img = document.createElement("img");
+        img.className = "preview-img";
+        img.src = activePreviewBlobUrl;
+        img.alt = file.name;
+        previewBody.innerHTML = "";
+        previewBody.appendChild(img);
+      } catch (err) {
+        previewBody.innerHTML = `<div class="empty-state">Preview unavailable: ${escapeHtml(err.message)}</div>`;
+      }
       return;
     }
 
@@ -375,7 +415,8 @@
     }
 
     try {
-      const res = await fetch(file.downloadUrl);
+      const res = await fetch(file.downloadUrl, { headers: auth ? auth.authHeaders() : {} });
+      if (auth && auth.handleUnauthorized(res)) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const buf = await res.arrayBuffer();
       const bytes = new Uint8Array(buf);
@@ -403,6 +444,10 @@
 
   function closePreview() {
     activePreviewPath = null;
+    if (activePreviewBlobUrl) {
+      URL.revokeObjectURL(activePreviewBlobUrl);
+      activePreviewBlobUrl = null;
+    }
     previewDeleteBtn.disabled = false;
     previewDeleteBtn.textContent = "Delete";
     previewModal.classList.remove("open");
@@ -474,5 +519,10 @@
   });
 
   populateSettingsForm();
-  loadFiles();
+  (window.GitDropAuth ? window.GitDropAuth.ready() : Promise.resolve({ authenticated: true }))
+    .then((session) => {
+      const s = getSettings();
+      if (session && session.authenticated === false && s.worker) return;
+      loadFiles();
+    });
 })();

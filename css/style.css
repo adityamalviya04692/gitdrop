@@ -917,3 +917,37 @@ a:hover {
   color: var(--text-muted);
   margin-bottom: 4px;
 }
+
+body.auth-checking main,
+body.auth-checking .nav-links {
+  visibility: hidden;
+}
+
+.auth-shell {
+  min-height: calc(100vh - 120px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.auth-advanced {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.auth-advanced summary {
+  cursor: pointer;
+  user-select: none;
+}
